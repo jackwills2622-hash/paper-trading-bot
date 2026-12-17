@@ -1,0 +1,52 @@
+# ICT sweep + FVG paper day-trading bot
+
+Trades SPY and QQQ on an **Alpaca paper account only** (fake money), every
+weekday, from GitHub Actions. Results go to `daily_results.csv` and `trades.csv`
+in this repo, which a Claude scheduled task copies into a Google Sheet.
+
+## Strategy (all settings in `config.py`)
+- Levels: yesterday's high/low (PDH/PDL) and the 9:30-10:00 opening range high/low (ORH/ORL).
+- 10:00-11:00 ET only. A **sweep** is a 1-min bar that pokes past a level and closes back inside.
+  Swept high -> look to sell; swept low -> look to buy.
+- Within 10 bars of the sweep, a 3-bar **fair value gap** of at least $0.05 in the reversal direction.
+- Bracket limit order at the near edge of the gap; cancelled after 15 bars or at 11:00 if unfilled.
+  Stop $0.05 beyond the sweep wick, target 2R. A sweep is dropped if price trades through its stop level first.
+- $50 risk per trade, max 500 shares, 1 trade per symbol per day. Everything closed at ~3:25 PM ET.
+
+## Files
+| file | what |
+|---|---|
+| `config.py` | every setting |
+| `strategy.py` | signal logic (shared by backtest and live) |
+| `data.py` | 1-min IEX bars from Alpaca |
+| `broker.py` | paper-only client, safety checks, log, schedule guards |
+| `backtest.py` | last 90 days: win rate, profit factor, P&L, max drawdown |
+| `live_paper.py` | `--check`, `--dry-run`, `--morning`, `--flatten`, `--report` |
+| `report.py` | writes `daily_results.csv` and `trades.csv` (re-running a day replaces it) |
+| `tests/` | offline unit tests (`pytest -q`) |
+
+## Safety
+- Trading client is created with `paper=True` and no URL override; the bot exits if the endpoint
+  is not `https://paper-api.alpaca.markets` or the account number does not start with `PA`.
+- Keys only come from the `ALPACA_API_KEY` / `ALPACA_SECRET_KEY` repo secrets.
+
+## Schedule (`.github/workflows/bot.yml`, Mon-Fri, cron is UTC)
+| job | EDT cron (summer) | EST cron (winter) | allowed ET window for scheduled runs |
+|---|---|---|---|
+| morning | `35 13 * * 1-5` | `35 14 * * 1-5` | 9:25-10:30 |
+| flatten | `25 19 * * 1-5` | `25 20 * * 1-5` | 3:20-4:00 PM |
+| report | `15 21 * * 1-5` | `15 22 * * 1-5` | 4:45-6:05 PM |
+
+The twin that lands at the wrong hour logs `skip_wrong_hour` and exits. Manual runs: Actions tab ->
+trading-bot -> Run workflow -> pick check / morning / flatten / report / backtest / dry-run.
+Only one run at a time (concurrency group). Holidays are skipped via Alpaca's calendar; on early-close
+days the morning run flattens 10 minutes before the close.
+
+## Run locally
+```
+pip install -r requirements.txt pytest
+pytest -q
+export ALPACA_API_KEY=... ALPACA_SECRET_KEY=...   # paper keys
+python live_paper.py --check
+python backtest.py
+```

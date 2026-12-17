@@ -1,0 +1,314 @@
+"""Offline unit tests: no internet, no API keys."""
+import os
+import re
+import sys
+from datetime import date, datetime, timedelta
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import backtest  # noqa: E402
+import broker  # noqa: E402
+import config  # noqa: E402
+import report  # noqa: E402
+from strategy import (Bar, Setup, Sweep, SymbolDay, compute_levels, detect_sweeps,  # noqa: E402
+                      find_fvg, position_size)
+
+ET = ZoneInfo("America/New_York")
+D0, D1 = date(2026, 3, 9), date(2026, 3, 10)
+
+
+def bar(d, hm, o, h, l, c):
+    hh, mm = map(int, hm.split(":"))
+    return Bar(datetime(d.year, d.month, d.day, hh, mm, tzinfo=ET), o, h, l, c)
+
+
+def minutes(start, n):
+    t = datetime(2000, 1, 1, *map(int, start.split(":")))
+    return [(t + timedelta(minutes=i)).strftime("%H:%M") for i in range(n)]
+
+
+def flat_day(d, price=100.0, start="09:30", end="15:59", spread=0.02):
+    n = len(minutes(start, 10_000)[: (int(end[:2]) * 60 + int(end[3:])) - (int(start[:2]) * 60 + int(start[3:])) + 1])
+    return [bar(d, hm, price, price + spread, price - spread, price) for hm in minutes(start, n)]
+
+
+def prev_day():
+    bars = flat_day(D0, 100.0)
+    bars[10] = bar(D0, bars[10].t.strftime("%H:%M"), 100, 101.0, 100, 100)   # PDH 101
+    bars[20] = bar(D0, bars[20].t.strftime("%H:%M"), 100, 100, 99.0, 100)    # PDL 99
+    return bars
+
+
+def short_setup_day(after_setup=None):
+    """OR 99.90-100.50; 10:05 sweeps ORH; bearish FVG completes 10:08."""
+    bars = []
+    for hm in minutes("09:30", 30):
+        bars.append(bar(D1, hm, 100.2, 100.5, 99.9, 100.2))
+    for hm in minutes("10:00", 5):
+        bars.append(bar(D1, hm, 100.3, 100.45, 100.25, 100.4))
+    bars.append(bar(D1, "10:05", 100.4, 100.70, 100.35, 100.45))   # sweep ORH (high 100.7, close back in)
+    bars.append(bar(D1, "10:06", 100.45, 100.46, 100.30, 100.32))  # b1 low 100.30
+    bars.append(bar(D1, "10:07", 100.30, 100.31, 100.00, 100.02))  # displacement
+    bars.append(bar(D1, "10:08", 100.02, 100.10, 99.95, 99.98))    # b3 high 100.10 -> gap .20
+    rest = after_setup or []
+    bars += rest
+    last = bars[-1].t
+    t = last + timedelta(minutes=1)
+    while t.time() <= datetime(2000, 1, 1, 15, 59).time():
+        bars.append(Bar(t, 99.0, 99.02, 98.98, 99.0))
+        t += timedelta(minutes=1)
+    return bars
+
+
+# ------------------------------------------------------------------ strategy primitives
+
+def test_levels():
+    lv = compute_levels(prev_day(), short_setup_day())
+    assert lv == {"PDH": 101.0, "PDL": 99.0, "ORH": 100.5, "ORL": 99.9}
+
+
+def test_sweep_detection():
+    lv = {"PDH": 101.0, "PDL": 99.0, "ORH": 100.5, "ORL": 99.9}
+    s = detect_sweeps(bar(D1, "10:05", 100.4, 100.7, 100.35, 100.45), 0, lv)
+    assert len(s) == 1 and s[0].direction == "short" and s[0].levels == ["ORH"] and s[0].wick == 100.7
+    # closes beyond the level -> breakout, not a sweep
+    assert detect_sweeps(bar(D1, "10:05", 100.4, 100.7, 100.35, 100.6), 0, lv) == []
+    s = detect_sweeps(bar(D1, "10:05", 99.5, 99.96, 98.8, 99.95), 0, lv)
+    assert s[0].direction == "long" and set(s[0].levels) == {"PDL", "ORL"} and s[0].wick == 98.8
+
+
+def test_fvg():
+    b1 = bar(D1, "10:06", 100.45, 100.46, 100.30, 100.32)
+    b2 = bar(D1, "10:07", 100.30, 100.31, 100.00, 100.02)
+    b3 = bar(D1, "10:08", 100.02, 100.10, 99.95, 99.98)
+    assert find_fvg(b1, b2, b3, "short") == (100.30, 100.10)
+    assert find_fvg(b1, b2, b3, "long") is None
+    small = bar(D1, "10:08", 100.02, 100.27, 99.95, 99.98)   # gap 0.03 < 0.05
+    assert find_fvg(b1, b2, small, "short") is None
+    u1, u3 = bar(D1, "10:00", 99, 99.10, 98.9, 99.05), bar(D1, "10:02", 99.3, 99.5, 99.2, 99.4)
+    assert find_fvg(u1, b2, u3, "long") == (99.2, 99.10)
+
+
+def test_position_size():
+    assert position_size(100.10, 100.75) == 76          # 50 / 0.65
+    assert position_size(100.00, 100.05) == 500         # 1000 capped at 500
+    assert position_size(100.00, 100.00) == 0
+
+
+def test_setup_from_state_machine():
+    sd = SymbolDay("SPY", compute_levels(prev_day(), short_setup_day()))
+    setups = []
+    for b in short_setup_day():
+        setups += [e for e in sd.on_bar(b) if isinstance(e, Setup)]
+        if setups:
+            break
+    s = setups[0]
+    assert (s.direction, s.entry, s.stop, s.qty) == ("short", 100.10, 100.75, 76)
+    assert s.target == round(100.10 - 2 * 0.65, 2)
+    assert s.t.strftime("%H:%M") == "10:08"
+
+
+def test_no_setup_outside_window():
+    bars = short_setup_day()
+    shifted = []
+    for b in bars:   # move everything 70 minutes later -> sweep at 11:15
+        shifted.append(Bar(b.t + timedelta(minutes=70), b.o, b.h, b.l, b.c))
+    pre = [Bar(datetime(2026, 3, 10, 9, 30, tzinfo=ET) + timedelta(minutes=i), 100.2, 100.5, 99.9, 100.2)
+           for i in range(70)]
+    sd = SymbolDay("SPY", compute_levels(prev_day(), pre))
+    evs = [e for b in pre + shifted if b.t.hour < 16 for e in sd.on_bar(b)]
+    assert not any(isinstance(e, Setup) for e in evs)
+
+
+def test_fvg_must_come_within_lookahead():
+    lv = {"ORH": 100.5}
+    sd = SymbolDay("SPY", lv)
+    sd.on_bar(bar(D1, "10:05", 100.4, 100.7, 100.35, 100.45))
+    for hm in minutes("10:06", 12):   # 12 quiet bars
+        sd.on_bar(bar(D1, hm, 100.4, 100.45, 100.35, 100.4))
+    evs = sd.on_bar(bar(D1, "10:18", 100.4, 100.41, 100.0, 100.02))
+    evs += sd.on_bar(bar(D1, "10:19", 100.02, 100.1, 99.9, 99.95))
+    assert not any(isinstance(e, Setup) for e in evs)
+
+
+# ------------------------------------------------------------------ backtest simulator
+
+def test_trade_hits_target():
+    retrace = [bar(D1, "10:09", 99.98, 100.12, 99.95, 100.05),          # fills short @100.10
+               bar(D1, "10:10", 100.05, 100.06, 98.70, 98.75)]          # target 98.80
+    trades, sweeps, setups = backtest.simulate_day("SPY", prev_day(), short_setup_day(retrace))
+    assert len(trades) == 1
+    t = trades[0]
+    assert (t.reason, t.exit, t.qty) == ("target", 98.80, 76)
+    assert t.pnl == round((100.10 - 98.80) * 76, 2) and t.r_multiple == 2.0
+
+
+def test_trade_hits_stop_conservative_same_bar():
+    retrace = [bar(D1, "10:09", 99.98, 100.12, 99.95, 100.05),
+               bar(D1, "10:10", 100.05, 100.80, 98.70, 98.75)]          # both stop and target
+    trades, _, _ = backtest.simulate_day("SPY", prev_day(), short_setup_day(retrace))
+    assert trades[0].reason == "stop" and trades[0].pnl == round(-0.65 * 76, 2)
+
+
+def test_entry_cancelled_after_15_bars():
+    trades, _, setups = backtest.simulate_day("SPY", prev_day(), short_setup_day())
+    assert setups == 1 and trades == []
+
+
+def test_flatten_closes_open_trade():
+    retrace = [bar(D1, "10:09", 99.98, 100.12, 99.95, 100.05)]
+    trades, _, _ = backtest.simulate_day("SPY", prev_day(), short_setup_day(retrace))
+    assert trades[0].reason == "flatten" and trades[0].exit_time == "15:25"
+
+
+def test_one_trade_per_symbol_per_day():
+    retrace = [bar(D1, "10:09", 99.98, 100.12, 99.95, 100.05),
+               bar(D1, "10:10", 100.05, 100.80, 100.0, 100.4)]          # stopped out
+    # a second sweep + FVG later in the window
+    retrace += [bar(D1, "10:11", 100.4, 100.9, 100.35, 100.45),
+                bar(D1, "10:12", 100.45, 100.46, 100.30, 100.32),
+                bar(D1, "10:13", 100.30, 100.31, 100.00, 100.02),
+                bar(D1, "10:14", 100.02, 100.10, 99.95, 99.98),
+                bar(D1, "10:15", 99.98, 100.12, 99.95, 100.05)]
+    trades, _, _ = backtest.simulate_day("SPY", prev_day(), short_setup_day(retrace))
+    assert len(trades) == 1
+
+
+def test_stats():
+    T = lambda p: SimpleNamespace(pnl=p)
+    s = backtest.stats([T(100), T(-50), T(-50), T(100)])
+    assert s["win_rate"] == 50 and s["profit_factor"] == 2.0 and s["total_pnl"] == 100 and s["max_drawdown"] == 100
+
+
+# ------------------------------------------------------------------ safety
+
+class FakeClient:
+    def __init__(self, url, acct):
+        self._base_url = SimpleNamespace(value=url)
+        self._acct = SimpleNamespace(account_number=acct)
+
+    def get_account(self):
+        return self._acct
+
+
+def test_paper_ok():
+    broker.assert_paper(FakeClient("https://paper-api.alpaca.markets", "PA12345"))
+
+
+def test_refuses_live_endpoint():
+    with pytest.raises(SystemExit):
+        broker.assert_paper(FakeClient("https://api.alpaca.markets", "PA12345"))
+
+
+def test_refuses_live_account():
+    with pytest.raises(SystemExit):
+        broker.assert_paper(FakeClient("https://paper-api.alpaca.markets", "912345678"))
+
+
+def test_refuses_env_override(monkeypatch):
+    monkeypatch.setenv("APCA_API_BASE_URL", "https://api.alpaca.markets")
+    with pytest.raises(SystemExit):
+        broker.check_env_endpoint()
+
+
+def test_code_never_uses_live():
+    for fn in os.listdir(ROOT):
+        if fn.endswith(".py"):
+            src = open(os.path.join(ROOT, fn)).read()
+            assert "paper=False" not in src and "url_override=" not in src
+
+
+def test_flatten_window():
+    at = lambda hm: datetime(2026, 3, 10, *map(int, hm.split(":")), tzinfo=ET)
+    assert not broker.flatten_allowed(at("15:19"))
+    assert broker.flatten_allowed(at("15:25"))
+    assert not broker.flatten_allowed(at("16:01"))
+
+
+# ------------------------------------------------------------------ schedule: both crons, both seasons
+
+def crons():
+    src = open(os.path.join(ROOT, ".github", "workflows", "bot.yml")).read()
+    found = re.findall(r"cron:\s*'([^']+)'\s*#\s*(\w+)\s+(EDT|EST)", src)
+    assert len(found) == 6
+    return found
+
+
+@pytest.mark.parametrize("day", [date(2027, 1, 12), date(2027, 7, 13)])   # winter (EST), summer (EDT)
+def test_exactly_one_cron_per_job_passes_guard(day):
+    from zoneinfo import ZoneInfo
+    utc = ZoneInfo("UTC")
+    passed = {}
+    for expr, job, _ in crons():
+        mi, hr = int(expr.split()[0]), int(expr.split()[1])
+        t_et = datetime(day.year, day.month, day.day, hr, mi, tzinfo=utc).astimezone(ET)
+        if broker.scheduled_run_ok(job, t_et):
+            passed[job] = passed.get(job, 0) + 1
+    assert passed == {"morning": 1, "flatten": 1, "report": 1}
+
+
+# ------------------------------------------------------------------ report
+
+def fill(sym, side, qty, px, hm, oid="o"):
+    return {"symbol": sym, "side": side, "qty": qty, "price": px, "order_id": oid,
+            "time": datetime(2026, 3, 10, *map(int, hm.split(":")), tzinfo=ET)}
+
+
+def test_pair_fills():
+    tr = report.pair_fills([
+        fill("SPY", "sell", 76, 100.10, "10:09", "a"), fill("SPY", "buy", 76, 98.80, "10:20", "b"),
+        fill("QQQ", "buy", 50, 400.0, "10:15"), fill("QQQ", "buy", 50, 400.2, "10:15"),
+        fill("QQQ", "sell", 100, 399.0, "10:40", "c"),
+    ])
+    spy = next(t for t in tr if t["symbol"] == "SPY")
+    qqq = next(t for t in tr if t["symbol"] == "QQQ")
+    assert spy["side"] == "short" and spy["pnl"] == 98.8 and spy["result"] == "win" and spy["exit_order_id"] == "b"
+    assert qqq["qty"] == 100 and qqq["pnl"] == -110.0 and qqq["result"] == "loss"
+
+
+def test_upsert_replaces_day(tmp_path):
+    p = str(tmp_path / "d.csv")
+    F = ["date", "x"]
+    report.upsert_day(p, "2026-03-09", [{"date": "2026-03-09", "x": 1}], F)
+    report.upsert_day(p, "2026-03-10", [{"date": "2026-03-10", "x": 2}], F)
+    rows = report.upsert_day(p, "2026-03-09", [{"date": "2026-03-09", "x": 9}], F)
+    assert [(r["date"], str(r["x"])) for r in report.read_rows(p)] == [("2026-03-09", "9"), ("2026-03-10", "2")]
+    assert len(rows) == 2
+
+
+def test_summarize_log_and_daily_row():
+    log = [
+        {"date": "2026-03-10", "mode": "morning", "symbol": "SPY", "event": "sweep", "details": "ORH short wick"},
+        {"date": "2026-03-10", "mode": "morning", "symbol": "SPY", "event": "setup", "details": "x"},
+        {"date": "2026-03-10", "mode": "morning", "symbol": "SPY", "event": "order_placed", "details": "x"},
+        {"date": "2026-03-09", "mode": "morning", "symbol": "QQQ", "event": "setup", "details": "x"},
+    ]
+    setups, notes = report.summarize_log(log, "2026-03-10")
+    assert setups == 1 and "SPY: swept ORH; order placed" in notes
+    row = report.build_daily_row("2026-03-10", 100000, 100098.8,
+                                 [{"result": "win"}], setups, notes, 99950)
+    assert row["day_pnl"] == "98.80" and row["total_pnl"] == "148.80" and row["wins"] == 1
+    assert report.summarize_log([], "2026-03-10") == (0, "no sweeps or setups")
+
+
+def test_live_paper_wrong_hour_skips(monkeypatch, tmp_path):
+    import live_paper
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(live_paper, "now_et", lambda: datetime(2027, 1, 12, 8, 35, tzinfo=ET))
+    monkeypatch.setattr(broker, "now_et", lambda: datetime(2027, 1, 12, 8, 35, tzinfo=ET))
+    assert live_paper.main(["--morning", "--scheduled"]) == 0
+    assert "skip_wrong_hour" in open(tmp_path / "live_log.csv").read()
+
+
+def test_sweep_invalidated_when_price_runs_through_stop():
+    sd = SymbolDay("SPY", {"ORH": 100.5})
+    sd.on_bar(bar(D1, "10:05", 100.4, 100.7, 100.35, 100.45))     # sweep, wick 100.7
+    sd.on_bar(bar(D1, "10:06", 100.45, 101.2, 100.9, 101.0))       # runs through 100.75
+    sd.on_bar(bar(D1, "10:07", 101.0, 101.0, 100.6, 100.62))
+    evs = sd.on_bar(bar(D1, "10:08", 100.62, 100.7, 100.5, 100.55))  # gap 100.9 -> 100.7
+    assert not any(isinstance(e, Setup) for e in evs)

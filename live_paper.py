@@ -1,0 +1,294 @@
+"""Run the strategy on the Alpaca PAPER account.
+
+    python live_paper.py --check      # test keys, confirm paper account, fetch data
+    python live_paper.py --dry-run    # replay the latest session, print what it would do, no orders
+    python live_paper.py --morning    # trade the 10:00-11:00 window, then exit
+    python live_paper.py --flatten    # cancel all orders + close all positions (3:20-4:00 PM ET only)
+    python live_paper.py --report     # same as `python report.py`
+
+Add --scheduled for runs started by a schedule: the run then skips itself if
+it lands at the wrong Eastern hour (the EST/EDT twin cron).
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+import time as _time
+from datetime import datetime, timedelta
+
+import config
+from broker import (ET, flatten_allowed, log_event, now_et, paper_client, read_log,
+                    scheduled_run_ok, session_info)
+from strategy import Setup, Sweep, SymbolDay, compute_levels, hhmm
+
+
+# ------------------------------------------------------------------ check
+
+def run_check():
+    client = paper_client()
+    acct = client.get_account()
+    clock = client.get_clock()
+    print("Paper endpoint: OK (", config.PAPER_TRADING_URL, ")")
+    print(f"Account: paper, status {acct.status}, equity ${float(acct.equity):,.2f}, "
+          f"buying power ${float(acct.buying_power):,.2f}, shorting {'on' if acct.shorting_enabled else 'off'}")
+    print(f"Market is {'OPEN' if clock.is_open else 'closed'}; next open {clock.next_open}")
+    from data import fetch_bars
+    end = now_et() - timedelta(minutes=1)
+    bars = fetch_bars(config.SYMBOLS, end - timedelta(days=5), end)
+    for s in config.SYMBOLS:
+        b = bars.get(s) or []
+        last = f"last bar {b[-1].t:%Y-%m-%d %H:%M} close {b[-1].c}" if b else "NO BARS"
+        print(f"IEX data {s}: {len(b)} bars in last 5 days, {last}")
+    ok = all(bars.get(s) for s in config.SYMBOLS)
+    log_event("check", "", "ok" if ok else "no_data", f"equity={acct.equity}")
+    if not ok:
+        sys.exit("Data check failed: no IEX bars returned.")
+    print("CHECK PASSED")
+
+
+# ------------------------------------------------------------------ dry run
+
+def run_dry():
+    """Replay the most recent completed session through the strategy. No orders."""
+    from backtest import simulate_day
+    from data import fetch_bars, regular_session, split_by_day
+    client = paper_client()
+    end = now_et() - timedelta(minutes=20)
+    bars = fetch_bars(config.SYMBOLS, end - timedelta(days=7), end)
+    print("DRY RUN: replaying the latest session. No orders are sent.")
+    for s in config.SYMBOLS:
+        days = split_by_day(regular_session(bars.get(s, [])))
+        keys = list(days)
+        if len(keys) < 2:
+            print(f"{s}: not enough data")
+            continue
+        prev, today = days[keys[-2]], days[keys[-1]]
+        levels = compute_levels(prev, today)
+        trades, sweeps, setups = simulate_day(s, prev, today)
+        print(f"{s} {keys[-1]}: levels {levels}; sweeps {sweeps}; setups {setups}")
+        for t in trades:
+            print(f"   would have traded: {t}")
+        log_event("dry-run", s, "replay", f"{keys[-1]} sweeps={sweeps} setups={setups} trades={len(trades)}")
+    _ = client
+
+
+# ------------------------------------------------------------------ morning
+
+def _sleep_until(t: datetime):
+    while True:
+        left = (t - now_et()).total_seconds()
+        if left <= 0:
+            return
+        _time.sleep(min(left, 30))
+
+
+def _order_tag(day, symbol, setup_time) -> str:
+    return f"{config.ORDER_TAG}-{day:%Y%m%d}-{symbol}-{setup_time:%H%M}"
+
+
+def _today_orders(client, day):
+    from alpaca.trading.enums import QueryOrderStatus
+    from alpaca.trading.requests import GetOrdersRequest
+    start = datetime.combine(day, datetime.min.time(), ET)
+    req = GetOrdersRequest(status=QueryOrderStatus.ALL, after=start, limit=500, nested=True)
+    return [o for o in client.get_orders(req) if (o.client_order_id or "").startswith(config.ORDER_TAG)]
+
+
+def submit_bracket(client, setup: Setup, day):
+    from alpaca.trading.enums import OrderClass, OrderSide, TimeInForce
+    from alpaca.trading.requests import LimitOrderRequest, StopLossRequest, TakeProfitRequest
+    req = LimitOrderRequest(
+        symbol=setup.symbol, qty=setup.qty,
+        side=OrderSide.SELL if setup.direction == "short" else OrderSide.BUY,
+        time_in_force=TimeInForce.DAY, limit_price=setup.entry,
+        order_class=OrderClass.BRACKET,
+        take_profit=TakeProfitRequest(limit_price=setup.target),
+        stop_loss=StopLossRequest(stop_price=setup.stop),
+        client_order_id=_order_tag(day, setup.symbol, setup.t),
+    )
+    return client.submit_order(req)
+
+
+def describe(setup: Setup) -> str:
+    return (f"{setup.direction} after {'+'.join(setup.sweep.levels)} sweep @{setup.sweep.t:%H:%M} "
+            f"wick {setup.sweep.wick}; FVG {setup.fvg_bottom}-{setup.fvg_top}; "
+            f"entry {setup.entry} stop {setup.stop} target {setup.target} qty {setup.qty}")
+
+
+def run_morning(dry: bool = False):
+    from data import fetch_bars, regular_session, split_by_day
+    mode = "morning"
+    client = paper_client()
+    today = now_et().date()
+    is_open, prev_day, close_t = session_info(client, today)
+    if not is_open:
+        log_event(mode, "", "skip", "market closed today")
+        return
+    if any(r["date"] == today.isoformat() and r["mode"] == mode and r["event"] == "end" for r in read_log()):
+        log_event(mode, "", "skip", "morning run already finished today")
+        return
+    if now_et().time() >= hhmm(config.TRADE_WINDOW_END):
+        log_event(mode, "", "skip", "trade window already over")
+        return
+
+    # Restart-safe: count trades already taken today from our tagged orders.
+    taken = {s: 0 for s in config.SYMBOLS}
+    for o in _today_orders(client, today):
+        if float(o.filled_qty or 0) > 0 and o.symbol in taken:
+            taken[o.symbol] += 1
+    log_event(mode, "", "start", f"prev session {prev_day}, close {close_t}, already taken {taken}")
+
+    start_dt = datetime.combine(today, hhmm(config.TRADE_WINDOW_START), ET)
+    end_dt = datetime.combine(today, hhmm(config.TRADE_WINDOW_END), ET)
+    _sleep_until(start_dt + timedelta(seconds=10))
+
+    sym_state: dict[str, SymbolDay] = {}
+    fed: dict[str, int] = {s: 0 for s in config.SYMBOLS}
+    pending: dict[str, dict] = {}       # symbol -> {"order": id, "setup": Setup, "bars": n}
+
+    def check_pending(sym):
+        p = pending.get(sym)
+        if not p:
+            return
+        o = client.get_order_by_id(p["order"])
+        st = str(getattr(o.status, "value", o.status))
+        if float(o.filled_qty or 0) > 0:
+            log_event(mode, sym, "filled", f"{o.filled_qty} @ {o.filled_avg_price} ({st})")
+            sym_state[sym].trades_taken += 1
+            sym_state[sym].order_pending = False
+            pending.pop(sym)
+        elif st in ("canceled", "expired", "rejected"):
+            log_event(mode, sym, "order_" + st, describe(p["setup"]))
+            sym_state[sym].order_pending = False
+            pending.pop(sym)
+        elif p["bars"] >= config.ENTRY_TIMEOUT_BARS or now_et() >= end_dt:
+            client.cancel_order_by_id(p["order"])
+            why = "timeout" if p["bars"] >= config.ENTRY_TIMEOUT_BARS else "window_end"
+            log_event(mode, sym, "cancelled", f"{why}: {describe(p['setup'])}")
+            sym_state[sym].order_pending = False
+            pending.pop(sym)
+
+    while True:
+        now = now_et()
+        bars = fetch_bars(config.SYMBOLS, datetime.combine(prev_day, hhmm("09:30"), ET), now)
+        for sym in config.SYMBOLS:
+            days = split_by_day(regular_session(bars.get(sym, [])))
+            prev_b, today_b = days.get(prev_day, []), days.get(today, [])
+            if sym not in sym_state:
+                or_done = any(b.t.time() >= hhmm("09:59") for b in today_b)
+                if not or_done and now < start_dt + timedelta(minutes=5):
+                    continue   # wait for the 9:59 bar so the opening range is complete
+                levels = compute_levels(prev_b, today_b)
+                sym_state[sym] = SymbolDay(sym, levels, trades_taken=taken[sym])
+                fed[sym] = 0
+                log_event(mode, sym, "levels", ", ".join(f"{k}={v:.2f}" for k, v in levels.items()))
+            sd = sym_state[sym]
+            complete = [b for b in today_b if b.t + timedelta(minutes=1) <= now]
+            for bar in complete[fed[sym]:]:
+                if sym in pending and bar.t.time() >= hhmm(config.TRADE_WINDOW_START):
+                    pending[sym]["bars"] += 1
+                check_pending(sym)
+                for ev in sd.on_bar(bar):
+                    if isinstance(ev, Sweep):
+                        log_event(mode, sym, "sweep", f"{'+'.join(ev.levels)} {ev.direction} wick {ev.wick} @{ev.t:%H:%M}")
+                    elif isinstance(ev, Setup):
+                        log_event(mode, sym, "setup", describe(ev))
+                        if sym in pending or sd.done():
+                            continue
+                        if dry:
+                            log_event(mode, sym, "dry_run_order", describe(ev))
+                            continue
+                        try:
+                            o = submit_bracket(client, ev, today)
+                            pending[sym] = {"order": o.id, "setup": ev, "bars": 0}
+                            sd.order_pending = True
+                            log_event(mode, sym, "order_placed", f"id {o.id}: {describe(ev)}")
+                        except Exception as e:  # keep running for the other symbol
+                            log_event(mode, sym, "order_error", f"{type(e).__name__}: {e}")
+            fed[sym] = len(complete)
+            check_pending(sym)
+        if now_et() >= end_dt and not pending:
+            break
+        if now_et() >= end_dt + timedelta(minutes=3):   # safety: never hang past the window
+            for sym in list(pending):
+                check_pending(sym)
+            break
+        nxt = (now_et() + timedelta(minutes=1)).replace(second=10, microsecond=0)
+        _sleep_until(nxt)
+
+    log_event(mode, "", "end", "trade window over; open positions keep their bracket stop/target")
+
+    # Early-close day: the 3:25 PM flatten would be after the close, so flatten here.
+    if close_t and close_t < hhmm("16:00"):
+        flat_at = datetime.combine(today, close_t, ET) - timedelta(minutes=config.EARLY_CLOSE_FLATTEN_MINUTES)
+        log_event(mode, "", "early_close", f"market closes {close_t}; flattening at {flat_at:%H:%M}")
+        _sleep_until(flat_at)
+        do_flatten(client, mode)
+
+
+# ------------------------------------------------------------------ flatten
+
+def do_flatten(client, mode="flatten"):
+    from alpaca.trading.enums import QueryOrderStatus
+    from alpaca.trading.requests import GetOrdersRequest
+    client.cancel_orders()
+    positions = client.get_all_positions()
+    for p in positions:
+        log_event(mode, p.symbol, "closing", f"qty {p.qty} unrealized {p.unrealized_pl}")
+    client.close_all_positions(cancel_orders=True)
+    for _ in range(24):
+        _time.sleep(5)
+        if not client.get_all_positions():
+            break
+    left = client.get_all_positions()
+    opened = client.get_orders(GetOrdersRequest(status=QueryOrderStatus.OPEN))
+    log_event(mode, "", "flat" if not left else "NOT_FLAT",
+              f"positions left {len(left)}, open orders {len(opened)}")
+    if left:
+        sys.exit("Positions still open after flatten.")
+
+
+def run_flatten():
+    now = now_et()
+    if not flatten_allowed(now):
+        log_event("flatten", "", "refused", f"{now:%H:%M} ET is outside "
+                  f"{config.FLATTEN_ALLOWED_START}-{config.FLATTEN_ALLOWED_END}")
+        return
+    client = paper_client()
+    do_flatten(client)
+
+
+# ------------------------------------------------------------------ main
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--check", action="store_true")
+    g.add_argument("--dry-run", action="store_true")
+    g.add_argument("--morning", action="store_true")
+    g.add_argument("--flatten", action="store_true")
+    g.add_argument("--report", action="store_true")
+    ap.add_argument("--scheduled", action="store_true",
+                    help="started by a schedule: skip if this is the wrong-hour twin run")
+    args = ap.parse_args(argv)
+
+    mode = next(m for m in ("check", "dry_run", "morning", "flatten", "report") if getattr(args, m))
+    if args.scheduled and not scheduled_run_ok(mode, now_et()):
+        log_event(mode, "", "skip_wrong_hour", f"scheduled run landed at {now_et():%H:%M} ET")
+        return 0
+    if mode == "check":
+        run_check()
+    elif mode == "dry_run":
+        run_dry()
+    elif mode == "morning":
+        run_morning()
+    elif mode == "flatten":
+        run_flatten()
+    elif mode == "report":
+        import report
+        report.main([])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

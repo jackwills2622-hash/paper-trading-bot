@@ -1,0 +1,87 @@
+name: trading-bot
+
+# All times are UTC. Each job has two crons: one that is right in summer (EDT,
+# UTC-4) and one that is right in winter (EST, UTC-5). The bot skips whichever
+# one lands at the wrong Eastern hour (see SCHEDULE_WINDOWS in config.py).
+on:
+  schedule:
+    - cron: '35 13 * * 1-5'   # morning EDT  (9:35 AM EDT)
+    - cron: '35 14 * * 1-5'   # morning EST  (9:35 AM EST)
+    - cron: '25 19 * * 1-5'   # flatten EDT  (3:25 PM EDT)
+    - cron: '25 20 * * 1-5'   # flatten EST  (3:25 PM EST)
+    - cron: '15 21 * * 1-5'   # report EDT   (5:15 PM EDT)
+    - cron: '15 22 * * 1-5'   # report EST   (5:15 PM EST)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to run
+        type: choice
+        options: [check, morning, flatten, report, backtest, dry-run]
+        default: check
+      scheduled:
+        description: Treat as a scheduled run (skip if wrong hour). Used by the backup tasks.
+        type: boolean
+        default: false
+
+# Only one run at a time; a second one waits instead of overlapping.
+concurrency:
+  group: trading-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+      PYTHONUNBUFFERED: '1'
+      TZ: America/New_York
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Pick mode
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            case "${{ github.event.schedule }}" in
+              '35 13 * * 1-5'|'35 14 * * 1-5') m=morning ;;
+              '25 19 * * 1-5'|'25 20 * * 1-5') m=flatten ;;
+              '15 21 * * 1-5'|'15 22 * * 1-5') m=report ;;
+            esac
+            sched=--scheduled
+          else
+            m="${{ inputs.mode }}"
+            [ "${{ inputs.scheduled }}" = "true" ] && sched=--scheduled || sched=
+          fi
+          echo "mode=$m" >> "$GITHUB_OUTPUT"
+          echo "sched=$sched" >> "$GITHUB_OUTPUT"
+          echo "Mode: $m $sched"
+
+      - name: Run
+        run: |
+          case "${{ steps.mode.outputs.mode }}" in
+            backtest) python backtest.py ;;
+            *)        python live_paper.py --${{ steps.mode.outputs.mode }} ${{ steps.mode.outputs.sched }} ;;
+          esac
+
+      - name: Save results back to the repo
+        if: always()
+        run: |
+          git config user.name  "trading-bot"
+          git config user.email "trading-bot@users.noreply.github.com"
+          for f in live_log.csv daily_results.csv trades.csv backtest_results.txt backtest_trades.csv; do [ -f "$f" ] && git add "$f"; done
+          if git diff --cached --quiet; then echo "nothing to save"; exit 0; fi
+          git commit -m "bot: ${{ steps.mode.outputs.mode }} $(date +%F)"
+          for i in 1 2 3; do git pull --rebase -q && git push -q && exit 0; sleep 5; done
+          exit 1
