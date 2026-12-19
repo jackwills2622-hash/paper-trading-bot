@@ -1,0 +1,9 @@
+Backtest 2026-09-20 to 2026-12-19  (64 trading days, SPY, QQQ, IEX 1-min)
+Sweeps seen:   444
+Setups (FVG):  85
+Trades filled: 70  (wins 29, losses 41)
+Win rate:      41.4%
+Profit factor: 1.41
+Total P&L:     $836.43
+Max drawdown:  $645.97
+Avg win/loss:  $98.90 / $-49.56
