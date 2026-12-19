@@ -34,12 +34,16 @@ EARLY_CLOSE_FLATTEN_MINUTES = 10
 
 # ---------------------------------------------------------------- strategy
 SWEEP_LOOKAHEAD_BARS = 10    # FVG must form within this many bars after the sweep
-MIN_FVG_SIZE = 0.05          # dollars
+MIN_FVG_SIZE = 0.50          # dollars (your original spec: 0.05)
 ENTRY_EDGE = "near"          # "near" = edge of the gap closest to current price, "far" = other edge
 ENTRY_TIMEOUT_BARS = 15      # cancel unfilled entry after this many bars
 STOP_BUFFER = 0.05           # stop is this far beyond the sweep wick
-REWARD_RISK = 2.0            # target = entry +/- 2x risk
-USE_LEVELS = ["PDH", "PDL", "ORH", "ORL"]
+REWARD_RISK = 3.0            # target = entry +/- 3x risk (your original spec: 2.0)
+# Tuned 2026-12-19 on Nov 2025 - Sep 2026, checked on the last 90 days.
+# Your original spec used all four levels: ["PDH", "PDL", "ORH", "ORL"].
+USE_LEVELS = ["ORH", "ORL"]
+DIRECTIONS = ["long", "short"]   # which sides to trade
+SWEEP_REQUIRE_OPEN_INSIDE = False  # True = sweep bar must also open inside the level
 
 # ---------------------------------------------------------------- risk
 RISK_PER_TRADE = 50.0        # dollars

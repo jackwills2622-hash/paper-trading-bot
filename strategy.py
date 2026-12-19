@@ -91,8 +91,15 @@ LOW_LEVELS = ("PDL", "ORL")
 def detect_sweeps(bar: Bar, idx: int, levels: dict) -> list[Sweep]:
     """A sweep pokes past a level and closes back inside it."""
     out = []
-    highs = [(n, p) for n, p in levels.items() if n in HIGH_LEVELS and bar.h > p and bar.c < p]
-    lows = [(n, p) for n, p in levels.items() if n in LOW_LEVELS and bar.l < p and bar.c > p]
+    inside = config.SWEEP_REQUIRE_OPEN_INSIDE
+    highs = [(n, p) for n, p in levels.items()
+             if n in HIGH_LEVELS and bar.h > p and bar.c < p and (not inside or bar.o <= p)]
+    lows = [(n, p) for n, p in levels.items()
+            if n in LOW_LEVELS and bar.l < p and bar.c > p and (not inside or bar.o >= p)]
+    if "short" not in config.DIRECTIONS:
+        highs = []
+    if "long" not in config.DIRECTIONS:
+        lows = []
     if highs:
         name_price = max(highs, key=lambda x: x[1])
         out.append(Sweep(idx, bar.t, "short", [n for n, _ in highs], name_price[1], bar.h))
@@ -102,12 +109,14 @@ def detect_sweeps(bar: Bar, idx: int, levels: dict) -> list[Sweep]:
     return out
 
 
-def find_fvg(b1: Bar, b2: Bar, b3: Bar, direction: str, min_size: float = config.MIN_FVG_SIZE):
+def find_fvg(b1: Bar, b2: Bar, b3: Bar, direction: str, min_size: Optional[float] = None):
     """3-bar fair value gap. Returns (top, bottom) or None.
 
     Bearish: bar1 low is above bar3 high (gap = b3.h .. b1.l).
     Bullish: bar1 high is below bar3 low (gap = b1.h .. b3.l).
     """
+    if min_size is None:
+        min_size = config.MIN_FVG_SIZE
     if direction == "short":
         top, bottom = b1.l, b3.h
     else:
@@ -118,8 +127,10 @@ def find_fvg(b1: Bar, b2: Bar, b3: Bar, direction: str, min_size: float = config
 
 
 def position_size(entry: float, stop: float,
-                  risk_dollars: float = config.RISK_PER_TRADE,
-                  max_shares: int = config.MAX_SHARES) -> int:
+                  risk_dollars: Optional[float] = None,
+                  max_shares: Optional[int] = None) -> int:
+    risk_dollars = config.RISK_PER_TRADE if risk_dollars is None else risk_dollars
+    max_shares = config.MAX_SHARES if max_shares is None else max_shares
     risk = abs(entry - stop)
     if risk <= 0:
         return 0

@@ -19,6 +19,16 @@ from strategy import (Bar, Setup, Sweep, SymbolDay, compute_levels, detect_sweep
                       find_fvg, position_size)
 
 ET = ZoneInfo("America/New_York")
+
+
+@pytest.fixture(autouse=True)
+def original_spec(monkeypatch):
+    """Tests use the original strategy spec, whatever config.py is tuned to."""
+    for k, v in dict(MIN_FVG_SIZE=0.05, REWARD_RISK=2.0, USE_LEVELS=["PDH", "PDL", "ORH", "ORL"],
+                     ENTRY_EDGE="near", STOP_BUFFER=0.05, DIRECTIONS=["long", "short"],
+                     SWEEP_REQUIRE_OPEN_INSIDE=False, SWEEP_LOOKAHEAD_BARS=10,
+                     ENTRY_TIMEOUT_BARS=15, RISK_PER_TRADE=50.0, MAX_SHARES=500).items():
+        monkeypatch.setattr(config, k, v)
 D0, D1 = date(2026, 3, 9), date(2026, 3, 10)
 
 
