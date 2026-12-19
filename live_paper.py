@@ -118,6 +118,9 @@ def describe(setup: Setup) -> str:
 def run_morning(dry: bool = False):
     from data import fetch_bars, regular_session, split_by_day
     mode = "morning"
+    if not config.PAPER_TRADING_ENABLED and not dry:
+        log_event(mode, "", "skip", "PAPER_TRADING_ENABLED is False in config.py")
+        return
     client = paper_client()
     today = now_et().date()
     is_open, prev_day, close_t = session_info(client, today)
