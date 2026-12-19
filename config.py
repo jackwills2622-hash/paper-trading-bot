@@ -13,7 +13,7 @@ PAPER_ACCOUNT_PREFIX = "PA"
 
 # Master switch for placing paper orders. Off until the backtest has been
 # reviewed; while False the morning run logs "skip" and places nothing.
-PAPER_TRADING_ENABLED = False
+PAPER_TRADING_ENABLED = True
 
 # ---------------------------------------------------------------- market
 SYMBOLS = ["SPY", "QQQ"]
