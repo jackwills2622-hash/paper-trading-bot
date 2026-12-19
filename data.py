@@ -74,3 +74,46 @@ def fetch_today_and_prev(symbols: list[str], today: date, prev_day: date, client
 
 def lookback_start(days: int) -> datetime:
     return datetime.now(ET) - timedelta(days=days)
+
+
+def save_bars_csv(path: str, days: int):
+    """Download `days` calendar days of 1-min regular-session bars for all symbols to a gzipped CSV."""
+    import csv
+    import gzip
+    end = datetime.now(ET) - timedelta(minutes=20)
+    start = end - timedelta(days=days)
+    rows = 0
+    with gzip.open(path, "wt", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["symbol", "t", "o", "h", "l", "c", "v"])
+        cur = start
+        while cur < end:                       # chunk by 30 days to keep requests small
+            nxt = min(cur + timedelta(days=30), end)
+            bars = fetch_bars(config.SYMBOLS, cur, nxt)
+            for s, bl in bars.items():
+                for b in regular_session(bl):
+                    w.writerow([s, b.t.isoformat(), b.o, b.h, b.l, b.c, b.v])
+                    rows += 1
+            cur = nxt
+    print(f"saved {rows} bars to {path}")
+
+
+def load_bars_csv(path: str) -> dict[str, list[Bar]]:
+    import csv
+    import gzip
+    out: dict[str, list[Bar]] = defaultdict(list)
+    with gzip.open(path, "rt", newline="") as f:
+        for r in csv.DictReader(f):
+            out[r["symbol"]].append(Bar(datetime.fromisoformat(r["t"]), float(r["o"]), float(r["h"]),
+                                        float(r["l"]), float(r["c"]), float(r["v"])))
+    return dict(out)
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--save", metavar="DAYS", type=int, required=True)
+    ap.add_argument("--out", default="data/bars_1min.csv.gz")
+    a = ap.parse_args()
+    os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
+    save_bars_csv(a.out, a.save)
