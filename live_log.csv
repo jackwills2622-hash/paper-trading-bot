@@ -1,2 +1,4 @@
 timestamp_et,date,mode,symbol,event,details
 2026-12-19 16:34:49,2026-12-19,check,,ok,equity=100000
+2026-12-19 18:07:29,2026-12-19,dry-run,SPY,replay,2026-12-18 sweeps=0 setups=0 trades=0
+2026-12-19 18:07:29,2026-12-19,dry-run,QQQ,replay,2026-12-18 sweeps=0 setups=0 trades=0
