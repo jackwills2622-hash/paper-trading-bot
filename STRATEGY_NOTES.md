@@ -28,3 +28,36 @@ $50 risk per trade, 1 trade per symbol per day, no commissions, limit fills assu
 Caveats: ~1,500 combinations were tried, so some of the in-sample edge is luck even with the
 two-half rule. The held-out 90 days were good for almost every variant (a friendly period).
 Paper trading is the real test.
+
+# Round 2 research (2026-12-19): ideas from videos, articles and papers
+
+**New data:** `data/bars_long.csv.gz` (workflow mode `fetch-long`), Alpaca IEX 1-min bars for SPY + QQQ,
+Oct 2020 - Dec 2026. Nothing before Nov 17 2025 had ever been used for tuning, so Oct 2020 - Nov 2025
+(~5 years) is a clean out-of-sample test. The newer year reproduces the round-1 numbers exactly.
+Scripts: `research/ideas_lab.py`, `research/literature_lab.py`, `research/run_ideas.py`.
+
+## 1. The current profiles do not hold up on the 5 older years
+| profile | recent year (tuned on) | Oct 2020 - Nov 2025 (never seen) |
+|---|---|---|
+| early_sweep (live) | 126 trades, PF 1.90, +69R | 433 trades, 24% win, PF 0.88, **-38R** |
+| early_with_gap | PF 2.77, +71R | PF 0.72, -53R |
+| high_winrate | PF 1.84, +34R | PF 0.72, -65R |
+| tuned_v1 | PF 1.49, +27R | PF 0.89, -14R |
+| original | | 1,336 trades, PF 0.77, -221R |
+The round-1 edge was mostly one good year plus the ~1,500 combinations tried.
+
+## 2. Ideas from videos/articles added to the sweep + FVG bot (5 older years, early_sweep base)
+None turned it profitable. Best was "skip stops wider than 3x the opening-range bar size" (PF 0.94, -12R).
+Displacement candle (ICT/backtrex, body >= 70%): PF 0.93. Stop behind FVG candle 1: 0.93. VWAP side: 0.83-0.88.
+Opening-range trend with/against: 0.87. Relative volume >= 1.2 (best in the recent year, PF 4.2): PF 0.58.
+Time exit, breakeven at +1.5R: ~0.90. 5-minute FVGs (Silver Bullet video): 0.87 (1.02 on original rules).
+TJR "inverse FVG" entry after a sweep: PF 0.77-0.87. Third-party mechanical tests of popular ICT YouTube
+strategies (traderssecondbrain.com) show the same thing: most lose once the rules are fixed.
+
+## 3. Published strategies tested on the same 6 years (net of $0.0045/share/side)
+- **Noise-area intraday momentum** (Zarattini, Aziz, Barbon 2024, "Beat the Market"): QQQ 1x notional,
+  +15.5%/yr, Sharpe 1.62, max DD 5.5%, positive every full year 2021-2026 (Sharpe 1.1-3.0). Still Sharpe
+  1.2-1.4 with 2-10 minute late fills or 2c/share costs, and with lookback 10/20, band x0.8/1.2, checks
+  every 15/60 min. SPY: Sharpe 1.0, but weak since 2024 (0.4-0.7).
+- **5-min opening range breakout** (Zarattini & Aziz 2023): avg +0.18R (QQQ) / +0.21R (SPY) per trade,
+  Sharpe 0.6-0.9, flat years (2023 QQQ, 2024 SPY). An independent futures replication found costs eat it.
