@@ -82,6 +82,27 @@ def compute_levels(prev_day_bars: list[Bar], today_bars: list[Bar]) -> dict:
     return {k: v for k, v in levels.items() if v is not None and k in config.USE_LEVELS}
 
 
+def day_context(prev_day_bars: list[Bar], today_bars: list[Bar]) -> dict:
+    """Opening gap measured in 'ATR' units (average 1-min bar range of the opening range)."""
+    orb = session_bars(today_bars, config.MARKET_OPEN, config.OPENING_RANGE_END)
+    prev = session_bars(prev_day_bars)
+    if not orb or not prev:
+        return {}
+    atr = sum(b.h - b.l for b in orb) / len(orb)
+    return {"prev_close": prev[-1].c, "open": orb[0].o, "atr": atr,
+            "gap_atr": (orb[0].o - prev[-1].c) / atr if atr else 0.0}
+
+
+def direction_allowed(direction: str, ctx: Optional[dict]) -> bool:
+    """WITH_GAP_MIN_ATR: only trade in the direction of a big opening gap."""
+    if config.WITH_GAP_MIN_ATR is None:
+        return True
+    if not ctx:
+        return False
+    g = ctx["gap_atr"] if direction == "long" else -ctx["gap_atr"]
+    return g >= config.WITH_GAP_MIN_ATR
+
+
 HIGH_LEVELS = ("PDH", "ORH")
 LOW_LEVELS = ("PDL", "ORL")
 
@@ -139,13 +160,14 @@ def position_size(entry: float, stop: float,
 
 def make_setup(symbol: str, sweep: Sweep, idx: int, bar: Bar, gap: tuple) -> Optional[Setup]:
     top, bottom = gap
+    mid = (top + bottom) / 2
     if sweep.direction == "short":
-        entry = bottom if config.ENTRY_EDGE == "near" else top
+        entry = {"near": bottom, "far": top, "mid": mid}[config.ENTRY_EDGE]
         stop = sweep.wick + config.STOP_BUFFER
         risk = stop - entry
         target = entry - config.REWARD_RISK * risk
     else:
-        entry = top if config.ENTRY_EDGE == "near" else bottom
+        entry = {"near": top, "far": bottom, "mid": mid}[config.ENTRY_EDGE]
         stop = sweep.wick - config.STOP_BUFFER
         risk = entry - stop
         target = entry + config.REWARD_RISK * risk
@@ -177,6 +199,7 @@ class SymbolDay:
     setups: list = field(default_factory=list)
     order_pending: bool = False
     trades_taken: int = 0
+    context: Optional[dict] = None
 
     def done(self) -> bool:
         return self.trades_taken >= config.MAX_TRADES_PER_SYMBOL_PER_DAY
@@ -214,8 +237,12 @@ class SymbolDay:
                         events.append(setup)
                         break
 
-        # 2) New sweeps on this bar.
+        # 2) New sweeps on this bar (only before SWEEP_WINDOW_END, only allowed directions).
+        if bar.t.time() >= hhmm(config.SWEEP_WINDOW_END):
+            return events
         for sw in detect_sweeps(bar, idx, self.levels):
+            if not direction_allowed(sw.direction, self.context):
+                continue
             self.sweeps.append(sw)
             events.append(sw)
         return events

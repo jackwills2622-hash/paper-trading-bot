@@ -21,7 +21,7 @@ from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta
 
 import config
-from strategy import Bar, Setup, SymbolDay, compute_levels, hhmm
+from strategy import Bar, Setup, SymbolDay, compute_levels, day_context, hhmm
 
 
 @dataclass
@@ -66,7 +66,7 @@ def _close(setup: Setup, fill_t, exit_t, exit_px, reason) -> Trade:
 def simulate_day(symbol: str, prev_bars: list[Bar], bars: list[Bar]):
     """Returns (trades, n_sweeps, n_setups) for one symbol-day."""
     levels = compute_levels(prev_bars, bars)
-    sd = SymbolDay(symbol, levels)
+    sd = SymbolDay(symbol, levels, context=day_context(prev_bars, bars))
     trades: list[Trade] = []
     pending: Setup | None = None
     waited = 0
@@ -168,6 +168,7 @@ def run_backtest(bars_by_symbol: dict[str, list[Bar]], first_day=None):
 def format_summary(s: dict, days: int, sweeps: int, setups: int, start, end) -> str:
     pf = "inf" if s["profit_factor"] == float("inf") else f"{s['profit_factor']:.2f}"
     return "\n".join([
+        f"Profile: {config.STRATEGY_PROFILE}",
         f"Backtest {start:%Y-%m-%d} to {end:%Y-%m-%d}  ({days} trading days, {', '.join(config.SYMBOLS)}, IEX 1-min)",
         f"Sweeps seen:   {sweeps}",
         f"Setups (FVG):  {setups}",

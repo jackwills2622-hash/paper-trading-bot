@@ -33,17 +33,37 @@ FLATTEN_ALLOWED_END = "16:00"
 EARLY_CLOSE_FLATTEN_MINUTES = 10
 
 # ---------------------------------------------------------------- strategy
+# Pick a profile. Each one is a branch of your original idea; the numbers are
+# from backtests on Nov 2025 - Dec 2026 IEX data (see STRATEGY_NOTES.md).
+STRATEGY_PROFILE = "early_sweep"
+
+PROFILES = {
+    # Your original spec.
+    "original": dict(USE_LEVELS=["PDH", "PDL", "ORH", "ORL"], MIN_FVG_SIZE=0.05, REWARD_RISK=2.0,
+                     ENTRY_EDGE="near", SWEEP_WINDOW_END="11:00", WITH_GAP_MIN_ATR=None),
+    # First tuning pass: opening-range levels only, big gaps, 3R.
+    "tuned_v1": dict(USE_LEVELS=["ORH", "ORL"], MIN_FVG_SIZE=0.50, REWARD_RISK=3.0,
+                     ENTRY_EDGE="near", SWEEP_WINDOW_END="11:00", WITH_GAP_MIN_ATR=None),
+    # Branch A: only sweeps in the first 15 minutes of the window, FVG >= $0.20, 3R.
+    "early_sweep": dict(USE_LEVELS=["PDH", "PDL", "ORH", "ORL"], MIN_FVG_SIZE=0.20, REWARD_RISK=3.0,
+                        ENTRY_EDGE="near", SWEEP_WINDOW_END="10:15", WITH_GAP_MIN_ATR=None),
+    # Branch C: early sweeps (by 10:30) that go WITH a big opening gap, 3R. Fewer trades, highest PF.
+    "early_with_gap": dict(USE_LEVELS=["PDH", "PDL", "ORH", "ORL"], MIN_FVG_SIZE=0.20, REWARD_RISK=3.0,
+                           ENTRY_EDGE="near", SWEEP_WINDOW_END="10:30", WITH_GAP_MIN_ATR=3.0),
+    # Branch B: highest win rate. Same gap filter, entry at the middle of the FVG, 1.5R target.
+    "high_winrate": dict(USE_LEVELS=["PDH", "PDL", "ORH", "ORL"], MIN_FVG_SIZE=0.05, REWARD_RISK=1.5,
+                         ENTRY_EDGE="mid", SWEEP_WINDOW_END="10:30", WITH_GAP_MIN_ATR=3.0),
+}
+
 SWEEP_LOOKAHEAD_BARS = 10    # FVG must form within this many bars after the sweep
-MIN_FVG_SIZE = 0.50          # dollars (your original spec: 0.05)
-ENTRY_EDGE = "near"          # "near" = edge of the gap closest to current price, "far" = other edge
 ENTRY_TIMEOUT_BARS = 15      # cancel unfilled entry after this many bars
 STOP_BUFFER = 0.05           # stop is this far beyond the sweep wick
-REWARD_RISK = 3.0            # target = entry +/- 3x risk (your original spec: 2.0)
-# Tuned 2026-12-19 on Nov 2025 - Sep 2026, checked on the last 90 days.
-# Your original spec used all four levels: ["PDH", "PDL", "ORH", "ORL"].
-USE_LEVELS = ["ORH", "ORL"]
 DIRECTIONS = ["long", "short"]   # which sides to trade
 SWEEP_REQUIRE_OPEN_INSIDE = False  # True = sweep bar must also open inside the level
+
+# Filled in from the chosen profile (edit PROFILES above, not these):
+USE_LEVELS = MIN_FVG_SIZE = REWARD_RISK = ENTRY_EDGE = SWEEP_WINDOW_END = WITH_GAP_MIN_ATR = None
+globals().update(PROFILES[STRATEGY_PROFILE])
 
 # ---------------------------------------------------------------- risk
 RISK_PER_TRADE = 50.0        # dollars

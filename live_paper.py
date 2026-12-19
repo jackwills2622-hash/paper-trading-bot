@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 import config
 from broker import (ET, flatten_allowed, log_event, now_et, paper_client, read_log,
                     scheduled_run_ok, session_info)
-from strategy import Setup, Sweep, SymbolDay, compute_levels, hhmm
+from strategy import Setup, Sweep, SymbolDay, compute_levels, day_context, hhmm
 
 
 # ------------------------------------------------------------------ check
@@ -182,7 +182,7 @@ def run_morning(dry: bool = False):
                 if not or_done and now < start_dt + timedelta(minutes=5):
                     continue   # wait for the 9:59 bar so the opening range is complete
                 levels = compute_levels(prev_b, today_b)
-                sym_state[sym] = SymbolDay(sym, levels, trades_taken=taken[sym])
+                sym_state[sym] = SymbolDay(sym, levels, trades_taken=taken[sym], context=day_context(prev_b, today_b))
                 fed[sym] = 0
                 log_event(mode, sym, "levels", ", ".join(f"{k}={v:.2f}" for k, v in levels.items()))
             sd = sym_state[sym]

@@ -27,7 +27,8 @@ def original_spec(monkeypatch):
     for k, v in dict(MIN_FVG_SIZE=0.05, REWARD_RISK=2.0, USE_LEVELS=["PDH", "PDL", "ORH", "ORL"],
                      ENTRY_EDGE="near", STOP_BUFFER=0.05, DIRECTIONS=["long", "short"],
                      SWEEP_REQUIRE_OPEN_INSIDE=False, SWEEP_LOOKAHEAD_BARS=10,
-                     ENTRY_TIMEOUT_BARS=15, RISK_PER_TRADE=50.0, MAX_SHARES=500).items():
+                     ENTRY_TIMEOUT_BARS=15, RISK_PER_TRADE=50.0, MAX_SHARES=500,
+                     SWEEP_WINDOW_END="11:00", WITH_GAP_MIN_ATR=None).items():
         monkeypatch.setattr(config, k, v)
 D0, D1 = date(2026, 3, 9), date(2026, 3, 10)
 
@@ -322,3 +323,34 @@ def test_sweep_invalidated_when_price_runs_through_stop():
     sd.on_bar(bar(D1, "10:07", 101.0, 101.0, 100.6, 100.62))
     evs = sd.on_bar(bar(D1, "10:08", 100.62, 100.7, 100.5, 100.55))  # gap 100.9 -> 100.7
     assert not any(isinstance(e, Setup) for e in evs)
+
+
+def test_sweep_window_end(monkeypatch):
+    monkeypatch.setattr(config, "SWEEP_WINDOW_END", "10:05")
+    sd = SymbolDay("SPY", {"ORH": 100.5})
+    assert sd.on_bar(bar(D1, "10:05", 100.4, 100.7, 100.35, 100.45)) == []   # too late to count
+    monkeypatch.setattr(config, "SWEEP_WINDOW_END", "10:15")
+    assert sd.on_bar(bar(D1, "10:06", 100.4, 100.7, 100.35, 100.45))
+
+
+def test_with_gap_filter(monkeypatch):
+    from strategy import direction_allowed
+    monkeypatch.setattr(config, "WITH_GAP_MIN_ATR", 3.0)
+    gap_up = {"gap_atr": 4.0}
+    assert direction_allowed("long", gap_up) and not direction_allowed("short", gap_up)
+    assert direction_allowed("short", {"gap_atr": -3.5}) and not direction_allowed("long", {"gap_atr": 1.0})
+    monkeypatch.setattr(config, "WITH_GAP_MIN_ATR", None)
+    assert direction_allowed("short", gap_up)
+
+
+def test_mid_entry(monkeypatch):
+    monkeypatch.setattr(config, "ENTRY_EDGE", "mid")
+    sd = SymbolDay("SPY", compute_levels(prev_day(), short_setup_day()))
+    s = next(e for b in short_setup_day() for e in sd.on_bar(b) if isinstance(e, Setup))
+    assert s.entry == 100.20 and s.stop == 100.75
+
+
+def test_profiles_complete():
+    keys = set(config.PROFILES["original"])
+    assert all(set(p) == keys for p in config.PROFILES.values())
+    assert config.PROFILES["original"]["MIN_FVG_SIZE"] == 0.05 and config.PROFILES["original"]["REWARD_RISK"] == 2.0
