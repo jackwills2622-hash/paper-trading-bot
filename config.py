@@ -61,6 +61,15 @@ STOP_BUFFER = 0.05           # stop is this far beyond the sweep wick
 DIRECTIONS = ["long", "short"]   # which sides to trade
 SWEEP_REQUIRE_OPEN_INSIDE = False  # True = sweep bar must also open inside the level
 
+# "auto" = settings chosen by the weekly review (weekly_review.py), stored in auto_profile.json.
+import json as _json
+import os as _os
+_AUTO = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "auto_profile.json")
+if _os.path.exists(_AUTO):
+    with open(_AUTO) as _f:
+        PROFILES["auto"] = {k: v for k, v in _json.load(_f).items() if k in PROFILES["original"]}
+    STRATEGY_PROFILE = "auto"
+
 # Filled in from the chosen profile (edit PROFILES above, not these):
 USE_LEVELS = MIN_FVG_SIZE = REWARD_RISK = ENTRY_EDGE = SWEEP_WINDOW_END = WITH_GAP_MIN_ATR = None
 globals().update(PROFILES[STRATEGY_PROFILE])

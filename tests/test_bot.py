@@ -354,3 +354,13 @@ def test_profiles_complete():
     keys = set(config.PROFILES["original"])
     assert all(set(p) == keys for p in config.PROFILES.values())
     assert config.PROFILES["original"]["MIN_FVG_SIZE"] == 0.05 and config.PROFILES["original"]["REWARD_RISK"] == 2.0
+
+
+def test_weekly_review_rules():
+    import weekly_review as wr
+    s = lambda n, pf, pnl: {"trades": n, "profit_factor": pf, "total_pnl": pnl}
+    good = [s(30, 1.5, 300), s(25, 1.8, 400), s(10, 2.0, 100)]
+    assert wr.score(good) == 1.5 and wr.eligible(good)
+    assert not wr.eligible([s(30, 1.5, 300), s(25, 0.9, -50), s(10, 2.0, 100)])   # one half lost
+    assert not wr.eligible([s(30, 1.5, 300), s(10, 1.8, 400), s(10, 2.0, 100)])   # too few trades
+    assert not wr.eligible([s(30, 1.5, 300), s(25, 1.8, 400), s(10, 0.5, -100)])  # lost on held-out
