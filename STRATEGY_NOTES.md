@@ -74,3 +74,39 @@ Checks 10:00-15:00 every 30 min, exit at the 3:25 PM flatten.
 | 2025 | 178 | 45% | 1.41 | +$11,562 | $4,528 |
 | 2026 | 185 | 46% | 1.57 | +$16,537 | $2,734 |
 With fills 5 minutes late (GitHub cron delays): PF 1.33, +$63,579, max DD $6,021.
+
+# Round 3 research (2026-12-20): trying to improve the live QQQ momentum bot
+
+Script: `research/momentum_lab.py` (fast copy of momentum.py's backtest, matches it exactly; runs every test below).
+**Protocol:** settings judged on 2021-2023 (train) and 2024-2026 (test) separately; a change has to help in both.
+Each number is the average over fills 2-12 minutes after the check, because a single fill minute is noisy:
+the live settings score Sharpe 1.75 with an instant fill, 1.21 three minutes late, 1.58 eight minutes late.
+With ~3 years per half, the standard error of a Sharpe ratio is about 0.6, so differences under ~0.3 are noise.
+
+| change | train Sharpe | train %/yr | test Sharpe | test %/yr | test max DD |
+|---|---|---|---|---|---|
+| **live settings** | 1.50 | 11.7 | 1.32 | 10.7 | $5,467 |
+| stop orders between checks | 2.10 | 13.0 | 1.20 | 6.7 | $7,564 |
+| checks every 60 min | 1.44 | 11.6 | 1.37 | 10.7 | $5,406 |
+| first check 10:30 | 1.85 | 12.6 | 1.24 | 9.7 | $4,401 |
+| hold to 15:55 | 1.67 | 13.6 | 1.10 | 9.6 | $6,098 |
+| lookback 10 / 20, band x0.8 / x1.2 | 1.38-1.52 | | 0.97-1.25 | | |
+| long only / short only | 1.76 / 0.45 | | 0.97 / 0.87 | | |
+| 20-day trend filter | 1.50 | 9.0 | 1.45 | 6.9 | $4,218 |
+| high relative volume days only | 0.38 | 1.9 | 1.27 | 8.9 | $4,243 |
+| opening-gap direction only | 1.46 | 9.4 | 1.30 | 7.4 | $6,089 |
+| SPY + QQQ 50/50 | 1.63 | 10.5 | 1.24 | 7.5 | $3,835 |
+| 9-setting ensemble | 1.51 | 11.1 | 1.11 | 8.5 | $6,166 |
+| vol-target 2%/day, max 2x (paper's sizing) | 1.73 | 19.3 | 1.34 | 15.4 | $10,507 |
+| vol-target 2%/day, max 4x | 1.76 | 21.6 | 1.26 | 16.7 | $18,023 |
+| vol-target 1%/day, max 1x | 1.73 | 9.6 | 1.34 | 7.7 | $5,248 |
+Also failed: weekday filters (flip between periods), trading against the gap, "last half hour" momentum
+(Gao et al. 2018) after costs.
+
+**Findings**
+- Nothing beat the live settings by more than noise in both periods. Filters that looked great in one
+  half (intrabar stops, 10:30 start, high-volume days, long-only) fell apart in the other: textbook overfitting.
+- The live settings are not a lucky pick: neighbours (lookback 10-20, band 0.8-1.2) all make money.
+- Volatility-targeted sizing (the paper's own method) is the only change that never hurt: same Sharpe,
+  smaller size in wild markets. With a leverage cap above 1x it raises return and drawdown together.
+- Weekly re-tuning of this strategy would chase noise; better to monitor it against these backtest numbers.
