@@ -17,7 +17,7 @@ on:
       mode:
         description: What to run
         type: choice
-        options: [check, momentum, momentum-dry, morning, flatten, report, backtest, dry-run, fetch-data, fetch-long, review]
+        options: [check, momentum, momentum-dry, morning, flatten, report, backtest, dry-run, fetch-data, fetch-long, fetch-research, review]
         default: check
       scheduled:
         description: Treat as a scheduled run (skip if wrong hour). Used by the backup tasks.
@@ -76,6 +76,7 @@ jobs:
             momentum-dry) python live_paper.py --momentum-dry ;;
             fetch-data) python data.py --save 400 ;;
             fetch-long) python data.py --save 2250 --out data/bars_long.csv.gz ;;
+            fetch-research) python data.py --save 2250 --symbols IWM,DIA,GLD,TLT,SMH,XLE --out data/bars_research.csv.gz ;;
             review) pip install -q numpy pandas && python data.py --save 400 && python weekly_review.py && pytest -q ;;
             *)        python live_paper.py --${{ steps.mode.outputs.mode }} ${{ steps.mode.outputs.sched }} ;;
           esac
@@ -85,7 +86,7 @@ jobs:
         run: |
           git config user.name  "trading-bot"
           git config user.email "trading-bot@users.noreply.github.com"
-          for f in live_log.csv daily_results.csv trades.csv backtest_results.txt backtest_trades.csv data/bars_1min.csv.gz data/bars_long.csv.gz weekly_review.md auto_profile.json auto_momentum.json; do [ -f "$f" ] && git add "$f"; done
+          for f in live_log.csv daily_results.csv trades.csv backtest_results.txt backtest_trades.csv data/bars_1min.csv.gz data/bars_long.csv.gz data/bars_research.csv.gz weekly_review.md auto_profile.json auto_momentum.json; do [ -f "$f" ] && git add "$f"; done
           if git diff --cached --quiet; then echo "nothing to save"; exit 0; fi
           git commit -m "bot: ${{ steps.mode.outputs.mode }} $(date +%F)"
           for i in 1 2 3; do git pull --rebase -q && git push -q && exit 0; sleep 5; done
