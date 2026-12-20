@@ -272,13 +272,15 @@ def run_momentum(dry: bool = False):
     now = now_et()
     today = now.date()
     is_open, prev_day, close_t = session_info(client, today)
-    sym = config.MOMENTUM["SYMBOL"]
+    legs = config.momentum_legs()
+    syms = [s for s, _ in legs]
+    sym = syms[0]
     first, last = M.check_times()[0], M.check_times()[-1]
     in_hours = first <= now.time() <= (datetime.combine(today, last) + timedelta(minutes=20)).time()
     replay = dry and not (is_open and in_hours)
     if replay:
         # Dry run outside trading hours: replay the last check of the latest session instead.
-        bars = fetch_bars([sym], now - timedelta(days=35), now)
+        bars = fetch_bars(syms, now - timedelta(days=35), now)
         sessions_seen = sorted(split_by_day(regular_session(bars.get(sym, []))))
         if len(sessions_seen) < 2:
             log_event(mode, sym, "no_data", "no recent sessions to replay")
@@ -302,7 +304,14 @@ def run_momentum(dry: bool = False):
         return
 
     if not replay:
-        bars = fetch_bars([sym], now - timedelta(days=35), now)
+        bars = fetch_bars(syms, now - timedelta(days=35), now)
+    for sym, lev in legs:
+        _momentum_leg(client, M, sym, lev, bars, today, prev_day, now, replay, dry, mode)
+
+
+def _momentum_leg(client, M, sym, lev, bars, today, prev_day, now, replay, dry, mode):
+    """One symbol's check: same rules for every leg, sized at equity x lev."""
+    from data import regular_session, split_by_day
     days = split_by_day(regular_session(bars.get(sym, [])))
     today_b = [b for b in days.pop(today, []) if b.t + timedelta(minutes=1) <= now]
     prev_b = days.get(prev_day, [])
@@ -338,7 +347,7 @@ def run_momentum(dry: bool = False):
             return
     if new:
         equity = float(client.get_account().equity)
-        qty = M.shares_for(equity, px)
+        qty = M.shares_for(equity, px, lev)
         if qty < 1:
             log_event(mode, sym, "order_error", f"size 0 at equity {equity}")
             return

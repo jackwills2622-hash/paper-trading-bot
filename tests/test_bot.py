@@ -546,3 +546,37 @@ def test_mom_settings_maps_check_times():
     import weekly_review as wr
     s = wr.mom_settings(dict(config.MOMENTUM, FIRST_CHECK="10:30"))
     assert s["first"] == 60 and s["last"] == 330 and s["every"] == 30
+
+
+class MultiMomClient(MomClient):
+    """MomClient with positions per symbol."""
+    def __init__(self):
+        super().__init__()
+        self.pos = {}
+
+    def get_all_positions(self):
+        return [SimpleNamespace(symbol=s, qty=str(q)) for s, q in self.pos.items() if q]
+
+    def submit_order(self, req):
+        side = str(getattr(req.side, "value", req.side))
+        self.pos[req.symbol] = self.pos.get(req.symbol, 0) + (req.qty if side == "buy" else -req.qty)
+        self.orders.append((side, req.qty, req.client_order_id, req.symbol))
+        return SimpleNamespace(id=len(self.orders), status="filled", filled_avg_price=100.0)
+
+
+def test_second_strategy_off_by_default_and_half_size_when_on(monkeypatch, tmp_path):
+    import data
+    assert config.MOMENTUM_SECOND_ENABLED is False
+    assert config.momentum_legs() == [("QQQ", 1.0)]
+    client = MultiMomClient()
+    lp = _wire_momentum(monkeypatch, tmp_path, client, datetime(2026, 3, 10, 10, 3, tzinfo=ET))
+    qqq = data.fetch_bars(["QQQ"], None, None)["QQQ"]
+    monkeypatch.setattr(data, "fetch_bars", lambda syms, a, b: {s: qqq for s in syms})
+    lp.run_momentum()
+    assert [o[3] for o in client.orders] == ["QQQ"]
+    monkeypatch.setattr(config, "MOMENTUM_SECOND_ENABLED", True)
+    client2 = MultiMomClient()
+    monkeypatch.setattr(lp, "paper_client", lambda: client2)
+    lp.run_momentum()
+    by_sym = {o[3]: o[1] for o in client2.orders}
+    assert set(by_sym) == {"QQQ", "SPY"} and abs(by_sym["SPY"] - by_sym["QQQ"] / 2) <= 1

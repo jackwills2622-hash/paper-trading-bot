@@ -52,6 +52,21 @@ MOMENTUM = dict(
     COST_PER_SHARE=0.0045,   # backtest only: slippage allowance per share per side
 )
 
+# Second paper strategy: the same momentum rules on SPY at half size, in the same account and the
+# same 30-minute runs (no extra GitHub Actions minutes). Never trades QQQ, so it can't fight the
+# main strategy. Backtest: research round 4 in STRATEGY_NOTES.md. Off until James switches it on.
+MOMENTUM_SECOND = dict(SYMBOL="SPY", LEVERAGE=0.5)
+MOMENTUM_SECOND_ENABLED = False
+
+
+def momentum_legs() -> list[tuple[str, float]]:
+    """(symbol, leverage) for every momentum position the bot runs."""
+    legs = [(MOMENTUM["SYMBOL"], MOMENTUM["LEVERAGE"])]
+    if MOMENTUM_SECOND_ENABLED and MOMENTUM_SECOND["SYMBOL"] != MOMENTUM["SYMBOL"]:
+        legs.append((MOMENTUM_SECOND["SYMBOL"], MOMENTUM_SECOND["LEVERAGE"]))
+    return legs
+
+
 # Settings chosen by the weekly review (weekly_review.momentum_review), stored in auto_momentum.json.
 # Only these keys can be changed that way.
 import json as _json
