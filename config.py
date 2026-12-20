@@ -52,6 +52,37 @@ MOMENTUM = dict(
     COST_PER_SHARE=0.0045,   # backtest only: slippage allowance per share per side
 )
 
+# Second paper strategy: the same momentum rules on SPY at half size, in the same account and the
+# same 30-minute runs (no extra GitHub Actions minutes). Never trades QQQ, so it can't fight the
+# main strategy. Backtest: research round 4 in STRATEGY_NOTES.md. Off until James switches it on.
+MOMENTUM_SECOND = dict(SYMBOL="SPY", LEVERAGE=0.5)
+MOMENTUM_SECOND_ENABLED = False
+
+
+# Alternative second strategy: 5-minute opening range breakout on SMH (orb.py), one entry run at
+# ~9:36 AM ET with a bracket order; the 3:25 PM flatten closes whatever is left. James switched it on 2026-12-20.
+ORB = dict(SYMBOL="SMH", LEVERAGE=0.5, REWARD_RISK=10.0, LATEST_ENTRY="09:50")
+ORB_ENABLED = True
+
+
+def momentum_legs() -> list[tuple[str, float]]:
+    """(symbol, leverage) for every momentum position the bot runs."""
+    legs = [(MOMENTUM["SYMBOL"], MOMENTUM["LEVERAGE"])]
+    if MOMENTUM_SECOND_ENABLED and MOMENTUM_SECOND["SYMBOL"] != MOMENTUM["SYMBOL"]:
+        legs.append((MOMENTUM_SECOND["SYMBOL"], MOMENTUM_SECOND["LEVERAGE"]))
+    return legs
+
+
+# Settings chosen by the weekly review (weekly_review.momentum_review), stored in auto_momentum.json.
+# Only these keys can be changed that way.
+import json as _json
+import os as _os
+MOMENTUM_AUTO_KEYS = ("LOOKBACK_DAYS", "BAND_MULT", "FIRST_CHECK")
+_AUTO_MOM = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "auto_momentum.json")
+if _os.path.exists(_AUTO_MOM):
+    with open(_AUTO_MOM) as _f:
+        MOMENTUM.update({k: v for k, v in _json.load(_f).items() if k in MOMENTUM_AUTO_KEYS})
+
 # ---------------------------------------------------------------- sweep + FVG strategy ("ict")
 # Pick a profile. Each one is a branch of your original idea; the numbers are
 # from backtests on Nov 2025 - Dec 2026 IEX data (see STRATEGY_NOTES.md).
@@ -82,8 +113,6 @@ DIRECTIONS = ["long", "short"]   # which sides to trade
 SWEEP_REQUIRE_OPEN_INSIDE = False  # True = sweep bar must also open inside the level
 
 # "auto" = settings chosen by the weekly review (weekly_review.py), stored in auto_profile.json.
-import json as _json
-import os as _os
 _AUTO = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "auto_profile.json")
 if _os.path.exists(_AUTO):
     with open(_AUTO) as _f:
@@ -109,6 +138,7 @@ BACKTEST_DAYS = 90           # calendar days back from today
 SCHEDULE_WINDOWS = {
     "morning": ("09:25", "10:30"),
     "momentum": ("09:58", "15:20"),
+    "orb": ("09:35", "09:50"),
     "flatten": ("15:20", "16:00"),
     "report": ("16:45", "18:05"),
 }

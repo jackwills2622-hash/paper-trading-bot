@@ -108,8 +108,9 @@ def check_times() -> list[time]:
     return out
 
 
-def shares_for(equity: float, price: float) -> int:
-    return int(math.floor(equity * cfg("LEVERAGE") / price)) if price > 0 else 0
+def shares_for(equity: float, price: float, leverage: float | None = None) -> int:
+    lev = cfg("LEVERAGE") if leverage is None else leverage
+    return int(math.floor(equity * lev / price)) if price > 0 else 0
 
 
 # ------------------------------------------------------------------ backtest

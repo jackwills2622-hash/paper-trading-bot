@@ -76,7 +76,7 @@ def lookback_start(days: int) -> datetime:
     return datetime.now(ET) - timedelta(days=days)
 
 
-def save_bars_csv(path: str, days: int):
+def save_bars_csv(path: str, days: int, symbols: list[str] | None = None):
     """Download `days` calendar days of 1-min regular-session bars for all symbols to a gzipped CSV."""
     import csv
     import gzip
@@ -89,7 +89,7 @@ def save_bars_csv(path: str, days: int):
         cur = start
         while cur < end:                       # chunk by 30 days to keep requests small
             nxt = min(cur + timedelta(days=30), end)
-            bars = fetch_bars(config.SYMBOLS, cur, nxt)
+            bars = fetch_bars(symbols or config.SYMBOLS, cur, nxt)
             for s, bl in bars.items():
                 for b in regular_session(bl):
                     w.writerow([s, b.t.isoformat(), b.o, b.h, b.l, b.c, b.v])
@@ -114,6 +114,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--save", metavar="DAYS", type=int, required=True)
     ap.add_argument("--out", default="data/bars_1min.csv.gz")
+    ap.add_argument("--symbols", help="comma-separated; default config.SYMBOLS")
     a = ap.parse_args()
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
-    save_bars_csv(a.out, a.save)
+    save_bars_csv(a.out, a.save, a.symbols.split(",") if a.symbols else None)

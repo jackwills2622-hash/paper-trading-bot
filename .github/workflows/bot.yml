@@ -8,6 +8,8 @@ on:
     # momentum: every 30 min at :03/:33 over 14:00-20:59 UTC. That covers 10:03 AM - 3:03 PM ET in
     # both seasons; the runs outside 9:58-3:20 ET skip themselves.
     - cron: '3,33 14-20 * * 1-5'  # momentum EDT+EST
+    - cron: '36 13 * * 1-5'   # SMH opening range breakout EDT (9:36 AM EDT)
+    - cron: '36 14 * * 1-5'   # SMH opening range breakout EST (9:36 AM EST)
     - cron: '25 19 * * 1-5'   # flatten EDT  (3:25 PM EDT)
     - cron: '25 20 * * 1-5'   # flatten EST  (3:25 PM EST)
     - cron: '15 21 * * 1-5'   # report EDT   (5:15 PM EDT)
@@ -17,7 +19,7 @@ on:
       mode:
         description: What to run
         type: choice
-        options: [check, momentum, momentum-dry, morning, flatten, report, backtest, dry-run, fetch-data, fetch-long, review]
+        options: [check, momentum, momentum-dry, orb, orb-dry, morning, flatten, report, backtest, dry-run, fetch-data, fetch-long, fetch-research, review]
         default: check
       scheduled:
         description: Treat as a scheduled run (skip if wrong hour). Used by the backup tasks.
@@ -57,6 +59,7 @@ jobs:
           if [ "${{ github.event_name }}" = "schedule" ]; then
             case "${{ github.event.schedule }}" in
               '3,33 14-20 * * 1-5') m=momentum ;;
+              '36 13 * * 1-5'|'36 14 * * 1-5') m=orb ;;
               '25 19 * * 1-5'|'25 20 * * 1-5') m=flatten ;;
               '15 21 * * 1-5'|'15 22 * * 1-5') m=report ;;
             esac
@@ -74,9 +77,11 @@ jobs:
           case "${{ steps.mode.outputs.mode }}" in
             backtest) python backtest.py ;;
             momentum-dry) python live_paper.py --momentum-dry ;;
+            orb-dry) python live_paper.py --orb-dry ;;
             fetch-data) python data.py --save 400 ;;
             fetch-long) python data.py --save 2250 --out data/bars_long.csv.gz ;;
-            review) python data.py --save 400 && python weekly_review.py && pytest -q ;;
+            fetch-research) python data.py --save 2250 --symbols IWM,DIA,GLD,TLT,SMH,XLE --out data/bars_research.csv.gz ;;
+            review) pip install -q numpy pandas && python data.py --save 400 && python weekly_review.py && pytest -q ;;
             *)        python live_paper.py --${{ steps.mode.outputs.mode }} ${{ steps.mode.outputs.sched }} ;;
           esac
 
@@ -85,7 +90,7 @@ jobs:
         run: |
           git config user.name  "trading-bot"
           git config user.email "trading-bot@users.noreply.github.com"
-          for f in live_log.csv daily_results.csv trades.csv backtest_results.txt backtest_trades.csv data/bars_1min.csv.gz data/bars_long.csv.gz weekly_review.md auto_profile.json; do [ -f "$f" ] && git add "$f"; done
+          for f in live_log.csv daily_results.csv trades.csv backtest_results.txt backtest_trades.csv data/bars_1min.csv.gz data/bars_long.csv.gz data/bars_research.csv.gz weekly_review.md auto_profile.json auto_momentum.json; do [ -f "$f" ] && git add "$f"; done
           if git diff --cached --quiet; then echo "nothing to save"; exit 0; fi
           git commit -m "bot: ${{ steps.mode.outputs.mode }} $(date +%F)"
           for i in 1 2 3; do git pull --rebase -q && git push -q && exit 0; sleep 5; done

@@ -4,6 +4,7 @@
     python live_paper.py --dry-run    # replay the latest session, print what it would do, no orders
     python live_paper.py --morning    # sweep+FVG strategy: trade the 10:00-11:00 window, then exit
     python live_paper.py --momentum   # momentum strategy: one 30-minute check (run every 30 min)
+    python live_paper.py --orb        # opening range breakout: one entry at ~9:36 (config.ORB_ENABLED)
     python live_paper.py --flatten    # cancel all orders + close all positions (3:20-4:00 PM ET only)
     python live_paper.py --report     # same as `python report.py`
 
@@ -272,13 +273,15 @@ def run_momentum(dry: bool = False):
     now = now_et()
     today = now.date()
     is_open, prev_day, close_t = session_info(client, today)
-    sym = config.MOMENTUM["SYMBOL"]
+    legs = config.momentum_legs()
+    syms = [s for s, _ in legs]
+    sym = syms[0]
     first, last = M.check_times()[0], M.check_times()[-1]
     in_hours = first <= now.time() <= (datetime.combine(today, last) + timedelta(minutes=20)).time()
     replay = dry and not (is_open and in_hours)
     if replay:
         # Dry run outside trading hours: replay the last check of the latest session instead.
-        bars = fetch_bars([sym], now - timedelta(days=35), now)
+        bars = fetch_bars(syms, now - timedelta(days=35), now)
         sessions_seen = sorted(split_by_day(regular_session(bars.get(sym, []))))
         if len(sessions_seen) < 2:
             log_event(mode, sym, "no_data", "no recent sessions to replay")
@@ -302,7 +305,14 @@ def run_momentum(dry: bool = False):
         return
 
     if not replay:
-        bars = fetch_bars([sym], now - timedelta(days=35), now)
+        bars = fetch_bars(syms, now - timedelta(days=35), now)
+    for sym, lev in legs:
+        _momentum_leg(client, M, sym, lev, bars, today, prev_day, now, replay, dry, mode)
+
+
+def _momentum_leg(client, M, sym, lev, bars, today, prev_day, now, replay, dry, mode):
+    """One symbol's check: same rules for every leg, sized at equity x lev."""
+    from data import regular_session, split_by_day
     days = split_by_day(regular_session(bars.get(sym, [])))
     today_b = [b for b in days.pop(today, []) if b.t + timedelta(minutes=1) <= now]
     prev_b = days.get(prev_day, [])
@@ -338,13 +348,70 @@ def run_momentum(dry: bool = False):
             return
     if new:
         equity = float(client.get_account().equity)
-        qty = M.shares_for(equity, px)
+        qty = M.shares_for(equity, px, lev)
         if qty < 1:
             log_event(mode, sym, "order_error", f"size 0 at equity {equity}")
             return
         o = _market(client, sym, qty, "buy" if new > 0 else "sell", stamp + "-e")
         log_event(mode, sym, "opened", f"{'long' if new > 0 else 'short'} {qty} sh, status "
                   f"{getattr(o.status, 'value', o.status)}, avg {o.filled_avg_price}")
+
+
+# ------------------------------------------------------------------ opening range breakout
+
+def run_orb(dry: bool = False):
+    import orb as O
+    from data import fetch_bars, regular_session, split_by_day
+    mode, cfg = "orb", config.ORB
+    sym = cfg["SYMBOL"]
+    if not config.ORB_ENABLED and not dry:
+        log_event(mode, "", "skip", "ORB_ENABLED is False in config.py")
+        return
+    if not config.PAPER_TRADING_ENABLED and not dry:
+        log_event(mode, "", "skip", "PAPER_TRADING_ENABLED is False in config.py")
+        return
+    if sym in [s for s, _ in config.momentum_legs()]:
+        log_event(mode, sym, "skip", "momentum already trades this symbol")
+        return
+    client = paper_client()
+    now = now_et()
+    today = now.date()
+    is_open, _, close_t = session_info(client, today)
+    if not is_open:
+        log_event(mode, "", "skip", "market closed today")
+        return
+    if not (hhmm("09:35") <= now.time() <= hhmm(cfg["LATEST_ENTRY"])):
+        log_event(mode, sym, "skip", f"{now:%H:%M} is outside 09:35-{cfg['LATEST_ENTRY']}; too late for a fair entry")
+        return
+    if close_t and close_t < hhmm("16:00"):
+        log_event(mode, sym, "skip", f"early close at {close_t}")
+        return
+    if any(f"-orb-{today:%Y%m%d}" in (o.client_order_id or "") for o in _today_orders(client, today)):
+        log_event(mode, sym, "skip", "already traded today")
+        return
+    bars = split_by_day(regular_session(fetch_bars([sym], now - timedelta(hours=1), now).get(sym, [])))
+    today_b = [b for b in bars.get(today, []) if b.t + timedelta(minutes=1) <= now]
+    first5 = [b for b in today_b if b.t.time() < hhmm("09:35")]
+    if len(first5) < 3:
+        log_event(mode, sym, "no_data", f"only {len(first5)} bars before 9:35")
+        return
+    px = today_b[-1].c
+    equity = float(client.get_account().equity)
+    plan = O.orb_plan(first5, px, equity)
+    d, hi, lo = O.orb_direction(first5)
+    log_event(mode, sym, "check", f"5-min range {lo:.2f}-{hi:.2f}, open {first5[0].o:.2f} close {first5[-1].c:.2f}, "
+              f"price {px:.2f}: " + (f"{plan.side} {plan.qty} sh stop {plan.stop} target {plan.target}"
+                                     if plan else "no trade"))
+    if not plan or dry:
+        return
+    from alpaca.trading.enums import OrderClass, OrderSide, TimeInForce
+    from alpaca.trading.requests import MarketOrderRequest, StopLossRequest, TakeProfitRequest
+    o = client.submit_order(MarketOrderRequest(
+        symbol=sym, qty=plan.qty, side=OrderSide.BUY if plan.side == "long" else OrderSide.SELL,
+        time_in_force=TimeInForce.DAY, order_class=OrderClass.BRACKET,
+        take_profit=TakeProfitRequest(limit_price=plan.target), stop_loss=StopLossRequest(stop_price=plan.stop),
+        client_order_id=f"{config.ORDER_TAG}-orb-{today:%Y%m%d}-{sym}"))
+    log_event(mode, sym, "opened", f"{plan.side} {plan.qty} sh bracket, status {getattr(o.status, 'value', o.status)}")
 
 
 # ------------------------------------------------------------------ flatten
@@ -389,13 +456,16 @@ def main(argv=None):
     g.add_argument("--morning", action="store_true")
     g.add_argument("--momentum", action="store_true")
     g.add_argument("--momentum-dry", action="store_true", help="one momentum check, no orders")
+    g.add_argument("--orb", action="store_true")
+    g.add_argument("--orb-dry", action="store_true", help="opening range check, no orders")
     g.add_argument("--flatten", action="store_true")
     g.add_argument("--report", action="store_true")
     ap.add_argument("--scheduled", action="store_true",
                     help="started by a schedule: skip if this is the wrong-hour twin run")
     args = ap.parse_args(argv)
 
-    mode = next(m for m in ("check", "dry_run", "morning", "momentum", "momentum_dry", "flatten", "report")
+    mode = next(m for m in ("check", "dry_run", "morning", "momentum", "momentum_dry", "orb", "orb_dry",
+                                 "flatten", "report")
                 if getattr(args, m))
     if args.scheduled and not scheduled_run_ok(mode, now_et()):
         log_event(mode, "", "skip_wrong_hour", f"scheduled run landed at {now_et():%H:%M} ET")
@@ -410,6 +480,10 @@ def main(argv=None):
         run_momentum()
     elif mode == "momentum_dry":
         run_momentum(dry=True)
+    elif mode == "orb":
+        run_orb()
+    elif mode == "orb_dry":
+        run_orb(dry=True)
     elif mode == "flatten":
         run_flatten()
     elif mode == "report":

@@ -74,3 +74,71 @@ Checks 10:00-15:00 every 30 min, exit at the 3:25 PM flatten.
 | 2025 | 178 | 45% | 1.41 | +$11,562 | $4,528 |
 | 2026 | 185 | 46% | 1.57 | +$16,537 | $2,734 |
 With fills 5 minutes late (GitHub cron delays): PF 1.33, +$63,579, max DD $6,021.
+
+# Round 3 research (2026-12-20): trying to improve the live QQQ momentum bot
+
+Script: `research/momentum_lab.py` (fast copy of momentum.py's backtest, matches it exactly; runs every test below).
+**Protocol:** settings judged on 2021-2023 (train) and 2024-2026 (test) separately; a change has to help in both.
+Each number is the average over fills 2-12 minutes after the check, because a single fill minute is noisy:
+the live settings score Sharpe 1.75 with an instant fill, 1.21 three minutes late, 1.58 eight minutes late.
+With ~3 years per half, the standard error of a Sharpe ratio is about 0.6, so differences under ~0.3 are noise.
+
+| change | train Sharpe | train %/yr | test Sharpe | test %/yr | test max DD |
+|---|---|---|---|---|---|
+| **live settings** | 1.50 | 11.7 | 1.32 | 10.7 | $5,467 |
+| stop orders between checks | 2.10 | 13.0 | 1.20 | 6.7 | $7,564 |
+| checks every 60 min | 1.44 | 11.6 | 1.37 | 10.7 | $5,406 |
+| first check 10:30 | 1.85 | 12.6 | 1.24 | 9.7 | $4,401 |
+| hold to 15:55 | 1.67 | 13.6 | 1.10 | 9.6 | $6,098 |
+| lookback 10 / 20, band x0.8 / x1.2 | 1.38-1.52 | | 0.97-1.25 | | |
+| long only / short only | 1.76 / 0.45 | | 0.97 / 0.87 | | |
+| 20-day trend filter | 1.50 | 9.0 | 1.45 | 6.9 | $4,218 |
+| high relative volume days only | 0.38 | 1.9 | 1.27 | 8.9 | $4,243 |
+| opening-gap direction only | 1.46 | 9.4 | 1.30 | 7.4 | $6,089 |
+| SPY + QQQ 50/50 | 1.63 | 10.5 | 1.24 | 7.5 | $3,835 |
+| 9-setting ensemble | 1.51 | 11.1 | 1.11 | 8.5 | $6,166 |
+| vol-target 2%/day, max 2x (paper's sizing) | 1.73 | 19.3 | 1.34 | 15.4 | $10,507 |
+| vol-target 2%/day, max 4x | 1.76 | 21.6 | 1.26 | 16.7 | $18,023 |
+| vol-target 1%/day, max 1x | 1.73 | 9.6 | 1.34 | 7.7 | $5,248 |
+Also failed: weekday filters (flip between periods), trading against the gap, "last half hour" momentum
+(Gao et al. 2018) after costs.
+
+**Findings**
+- Nothing beat the live settings by more than noise in both periods. Filters that looked great in one
+  half (intrabar stops, 10:30 start, high-volume days, long-only) fell apart in the other: textbook overfitting.
+- The live settings are not a lucky pick: neighbours (lookback 10-20, band 0.8-1.2) all make money.
+- Volatility-targeted sizing (the paper's own method) is the only change that never hurt: same Sharpe,
+  smaller size in wild markets. With a leverage cap above 1x it raises return and drawdown together.
+- Weekly re-tuning of this strategy would chase noise; better to monitor it against these backtest numbers.
+
+# Round 4 (2026-12-20): a second paper strategy that never trades QQQ
+
+Data: `data/bars_research.csv.gz` (mode `fetch-research`), IEX 1-min bars Oct 2020 - Dec 2026 for
+IWM, DIA, GLD, TLT, SMH, XLE. IEX is thin for some (DIA ~350 full days, GLD ~820, SMH ~970 mostly
+2022 onward). Script: `research/second_strategy_lab.py`. Same split: 2021-2023 vs 2024-2026.
+
+| alone, $100k at 1x | 2021-23 Sharpe | 2024-26 Sharpe | 2024-26 %/yr | DD |
+|---|---|---|---|---|
+| SPY momentum | 1.42 | 0.88 | 4.4 | $3,165 |
+| SMH momentum | 0.72 | 0.92 | 10.9 | $9,116 |
+| SMH 5-min ORB | 1.87 | 0.77 | 13.0 | $12,518 |
+| SPY 5-min ORB | 0.84 | 0.63 | 3.6 | $5,130 |
+| IWM, TLT, XLE momentum | < 0 | < 0 | | |
+| IWM, TLT, DIA, GLD, XLE ORB | mixed | 0.4 or less | | |
+
+The momentum rules only work on QQQ/SPY/SMH (big-tech-driven ETFs). SPY ORB collapses with a
+5-minute late entry (Sharpe 0.05); SMH ORB holds (0.58-0.82 at 0-10 min late).
+
+| one account, QQQ momentum 1x + | 2021-23 Sharpe | 2024-26 Sharpe | 2024-26 %/yr | 2024-26 DD |
+|---|---|---|---|---|
+| nothing | 1.43 | 1.32 | 10.7 | $5,467 |
+| SMH ORB at 0.5x | 1.65 | 1.30 | 16.6 | $6,510 |
+| SPY momentum at 0.5x | 1.51 | 1.29 | 12.9 | $6,565 |
+| SPY ORB at 0.5x | 1.47 | 1.36 | 12.4 | $6,292 |
+| SMH momentum at 0.5x | 1.31 | 1.28 | 15.7 | $9,063 |
+
+Both finalists are built and OFF: `config.ORB_ENABLED` (SMH ORB, `orb.py`, `live_paper.py --orb`)
+and `config.MOMENTUM_SECOND_ENABLED` (SPY momentum inside the 30-minute runs). Turning ORB on
+also needs its two crons ('36 13 * * 1-5' EDT, '36 14 * * 1-5' EST, mode orb, window 09:35-09:50).
+
+**2026-12-20: James picked SMH ORB at 0.5x; ORB_ENABLED = True and its crons are on (first trade Mon Dec 21).**

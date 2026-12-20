@@ -525,3 +525,103 @@ def test_momentum_dry_run_replays_when_closed(monkeypatch, tmp_path):
     lp.run_momentum(dry=True)
     log = open(tmp_path / "live_log.csv").read()
     assert "replaying 2026-03-10 at 15:03" in log and "dry_run_order" in log and client.orders == []
+
+
+def test_momentum_switch_rules():
+    import weekly_review as wr
+    from datetime import date
+    cur = [dict(sharpe=1.0, ann=10.0)] * 3
+    better = [dict(sharpe=1.4, ann=12.0)] * 3
+    one_bad = [dict(sharpe=1.4, ann=12.0), dict(sharpe=1.2, ann=12.0), dict(sharpe=1.4, ann=12.0)]
+    less_money = [dict(sharpe=1.4, ann=12.0)] * 2 + [dict(sharpe=1.4, ann=9.0)]
+    today = date(2027, 2, 6)
+    assert wr.mom_switch_decision(cur, {"a": ({}, one_bad), "b": ({}, less_money)}, None, today) is None
+    name, p, st = wr.mom_switch_decision(cur, {"a": ({"x": 1}, better), "b": ({}, one_bad)}, None, today)
+    assert name == "a" and p == {"x": 1}
+    assert wr.mom_switch_decision(cur, {"a": ({}, better)}, "2027-01-20", today) is None   # too soon
+    assert wr.mom_switch_decision(cur, {"a": ({}, better)}, "2027-01-02", today) is not None
+
+
+def test_mom_settings_maps_check_times():
+    import weekly_review as wr
+    s = wr.mom_settings(dict(config.MOMENTUM, FIRST_CHECK="10:30"))
+    assert s["first"] == 60 and s["last"] == 330 and s["every"] == 30
+
+
+class MultiMomClient(MomClient):
+    """MomClient with positions per symbol."""
+    def __init__(self):
+        super().__init__()
+        self.pos = {}
+
+    def get_all_positions(self):
+        return [SimpleNamespace(symbol=s, qty=str(q)) for s, q in self.pos.items() if q]
+
+    def submit_order(self, req):
+        side = str(getattr(req.side, "value", req.side))
+        self.pos[req.symbol] = self.pos.get(req.symbol, 0) + (req.qty if side == "buy" else -req.qty)
+        self.orders.append((side, req.qty, req.client_order_id, req.symbol))
+        return SimpleNamespace(id=len(self.orders), status="filled", filled_avg_price=100.0)
+
+
+def test_second_strategy_off_by_default_and_half_size_when_on(monkeypatch, tmp_path):
+    import data
+    assert config.MOMENTUM_SECOND_ENABLED is False
+    assert config.momentum_legs() == [("QQQ", 1.0)]
+    client = MultiMomClient()
+    lp = _wire_momentum(monkeypatch, tmp_path, client, datetime(2026, 3, 10, 10, 3, tzinfo=ET))
+    qqq = data.fetch_bars(["QQQ"], None, None)["QQQ"]
+    monkeypatch.setattr(data, "fetch_bars", lambda syms, a, b: {s: qqq for s in syms})
+    lp.run_momentum()
+    assert [o[3] for o in client.orders] == ["QQQ"]
+    monkeypatch.setattr(config, "MOMENTUM_SECOND_ENABLED", True)
+    client2 = MultiMomClient()
+    monkeypatch.setattr(lp, "paper_client", lambda: client2)
+    lp.run_momentum()
+    by_sym = {o[3]: o[1] for o in client2.orders}
+    assert set(by_sym) == {"QQQ", "SPY"} and abs(by_sym["SPY"] - by_sym["QQQ"] / 2) <= 1
+
+
+# ------------------------------------------------------------------ opening range breakout
+import orb as ORB  # noqa: E402
+
+
+def test_orb_plan_long_short_and_none():
+    up = [bar(D1, hm, 100 + i * 0.1, 100.15 + i * 0.1, 99.9 + i * 0.1, 100.1 + i * 0.1)
+          for i, hm in enumerate(minutes("09:30", 5))]
+    cfg = dict(LEVERAGE=0.5, REWARD_RISK=10.0)
+    p = ORB.orb_plan(up, 100.5, 100_000, cfg)
+    assert p.side == "long" and p.stop == 99.9 and p.qty == 497 and p.target == round(100.5 + 10 * 0.6, 2)
+    down = [bar(D1, hm, 100 - i * 0.1, 100.1 - i * 0.1, 99.85 - i * 0.1, 99.9 - i * 0.1)
+            for i, hm in enumerate(minutes("09:30", 5))]
+    p = ORB.orb_plan(down, 99.5, 100_000, cfg)
+    assert p.side == "short" and p.stop == 100.1 and p.target < 99.5
+    assert ORB.orb_plan(up, 99.8, 100_000, cfg) is None          # already below the stop
+    flat = [bar(D1, hm, 100, 100.1, 99.9, 100) for hm in minutes("09:30", 5)]
+    assert ORB.orb_plan(flat, 100, 100_000, cfg) is None
+
+
+def test_live_orb_switch_and_late_guard(monkeypatch, tmp_path):
+    import data
+    import live_paper
+    client = MultiMomClient()
+    client.get_orders = lambda req: []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config, "PAPER_TRADING_ENABLED", True)
+    monkeypatch.setattr(live_paper, "paper_client", lambda: client)
+    monkeypatch.setattr(live_paper, "session_info", lambda c, d: (True, D0, M.time(16, 0)))
+    up = [bar(D1, hm, 100 + i * 0.1, 100.15 + i * 0.1, 99.9 + i * 0.1, 100.1 + i * 0.1)
+          for i, hm in enumerate(minutes("09:30", 8))]
+    monkeypatch.setattr(data, "fetch_bars", lambda syms, a, b: {"SMH": up})
+    monkeypatch.setattr(live_paper, "now_et", lambda: datetime(2026, 3, 10, 9, 38, tzinfo=ET))
+    monkeypatch.setattr(config, "ORB_ENABLED", False)
+    live_paper.run_orb()
+    assert client.orders == []                                     # off
+    monkeypatch.setattr(config, "ORB_ENABLED", True)
+    live_paper.run_orb()
+    assert len(client.orders) == 1 and client.orders[0][0] == "buy" and client.orders[0][3] == "SMH"
+    monkeypatch.setattr(live_paper, "now_et", lambda: datetime(2026, 3, 10, 9, 58, tzinfo=ET))
+    client2 = MultiMomClient()
+    monkeypatch.setattr(live_paper, "paper_client", lambda: client2)
+    live_paper.run_orb()
+    assert client2.orders == []                                    # too late
