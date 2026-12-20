@@ -84,7 +84,34 @@ def paper_summary() -> str:
             f"Last 7 days: {len(recent)} trades, P&L ${sum(recent):,.2f}.")
 
 
+def momentum_review():
+    """Report-only health check for the momentum strategy. It never changes settings:
+    re-tuning on one recent year is what made the sweep+FVG profiles look better than they were."""
+    import momentum as M
+    from data import regular_session, split_by_day
+    bars = load_bars_csv(BARS)
+    days = {s: split_by_day(regular_session(b)) for s, b in bars.items()}
+    trades = M.run_backtest(days)
+    last = max(t.date for t in trades) if trades else date.today().isoformat()
+    cut8 = (date.fromisoformat(last) - timedelta(weeks=HOLDOUT_WEEKS)).isoformat()
+    recent = [t for t in trades if t.date >= cut8]
+    lines = [f"# Weekly review {date.today().isoformat()} (momentum, {config.MOMENTUM['SYMBOL']})", "",
+             f"Paper account: {paper_summary()}", "",
+             f"Backtest on the saved bars, $100,000 at {config.MOMENTUM['LEVERAGE']}x:",
+             f"- whole file: {M.fmt(M.stats(trades))}",
+             f"- last {HOLDOUT_WEEKS} weeks: {M.fmt(M.stats(recent))}", "",
+             "Settings are not re-tuned automatically. A losing 8-week stretch is normal for this "
+             "strategy (it happened in most years); look again if the last 8 weeks are worse than the "
+             "worst drawdown in STRATEGY_NOTES.md."]
+    text = "\n".join(lines) + "\n"
+    with open("weekly_review.md", "w") as f:
+        f.write(text)
+    print(text)
+
+
 def main():
+    if config.STRATEGY == "momentum":
+        return momentum_review()
     bars = load_bars_csv(BARS)
     last = max(b.t.date() for bl in bars.values() for b in bl)
     first = min(b.t.date() for bl in bars.values() for b in bl)

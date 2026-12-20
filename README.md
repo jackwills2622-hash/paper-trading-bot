@@ -1,4 +1,16 @@
-# ICT sweep + FVG paper day-trading bot
+# Paper day-trading bot
+
+**Active strategy (`config.STRATEGY = "momentum"`): QQQ noise-area intraday momentum** (`momentum.py`,
+from Zarattini, Aziz & Barbon 2024). Every 30 minutes from 10:00 to 3:00 PM ET: buy QQQ if it is above
+its "normal move" band for that time of day, short if below, exit when price crosses back through
+max/min(band, VWAP). Position = account equity x `MOMENTUM["LEVERAGE"]`. Closed by the 3:25 PM flatten.
+Backtest Oct 2020 - Dec 2026 and the research behind the switch: `STRATEGY_NOTES.md`.
+`python momentum.py --backtest data/bars_long.csv.gz` reruns it.
+
+The older sweep + FVG strategy below is kept (`config.STRATEGY = "ict"`), but lost money on 5 years
+of data it was never tuned on.
+
+## Sweep + FVG bot (inactive)
 
 Trades SPY and QQQ on an **Alpaca paper account only** (fake money), every
 weekday, from GitHub Actions. Results go to `daily_results.csv` and `trades.csv`
@@ -33,11 +45,12 @@ in this repo, which a Claude scheduled task copies into a Google Sheet.
 ## Schedule (`.github/workflows/bot.yml`, Mon-Fri, cron is UTC)
 | job | EDT cron (summer) | EST cron (winter) | allowed ET window for scheduled runs |
 |---|---|---|---|
-| morning | `35 13 * * 1-5` | `35 14 * * 1-5` | 9:25-10:30 |
+| momentum | `3,33 14-20 * * 1-5` (one line for both seasons) | | 9:58 AM-3:20 PM |
 | flatten | `25 19 * * 1-5` | `25 20 * * 1-5` | 3:20-4:00 PM |
 | report | `15 21 * * 1-5` | `15 22 * * 1-5` | 4:45-6:05 PM |
 
-The twin that lands at the wrong hour logs `skip_wrong_hour` and exits. Manual runs: Actions tab ->
+The morning (sweep + FVG) job has no schedule while `STRATEGY` is "momentum"; run it by hand if
+you switch back. The twin that lands at the wrong hour logs `skip_wrong_hour` and exits. Manual runs: Actions tab ->
 trading-bot -> Run workflow -> pick check / morning / flatten / report / backtest / dry-run.
 Only one run at a time (concurrency group). Holidays are skipped via Alpaca's calendar; on early-close
 days the morning run flattens 10 minutes before the close.

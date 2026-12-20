@@ -5,8 +5,9 @@ name: trading-bot
 # one lands at the wrong Eastern hour (see SCHEDULE_WINDOWS in config.py).
 on:
   schedule:
-    - cron: '35 13 * * 1-5'   # morning EDT  (9:35 AM EDT)
-    - cron: '35 14 * * 1-5'   # morning EST  (9:35 AM EST)
+    # momentum: every 30 min at :03/:33 over 14:00-20:59 UTC. That covers 10:03 AM - 3:03 PM ET in
+    # both seasons; the runs outside 9:58-3:20 ET skip themselves.
+    - cron: '3,33 14-20 * * 1-5'  # momentum EDT+EST
     - cron: '25 19 * * 1-5'   # flatten EDT  (3:25 PM EDT)
     - cron: '25 20 * * 1-5'   # flatten EST  (3:25 PM EST)
     - cron: '15 21 * * 1-5'   # report EDT   (5:15 PM EDT)
@@ -16,7 +17,7 @@ on:
       mode:
         description: What to run
         type: choice
-        options: [check, morning, flatten, report, backtest, dry-run, fetch-data, review]
+        options: [check, momentum, momentum-dry, morning, flatten, report, backtest, dry-run, fetch-data, fetch-long, review]
         default: check
       scheduled:
         description: Treat as a scheduled run (skip if wrong hour). Used by the backup tasks.
@@ -55,7 +56,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "schedule" ]; then
             case "${{ github.event.schedule }}" in
-              '35 13 * * 1-5'|'35 14 * * 1-5') m=morning ;;
+              '3,33 14-20 * * 1-5') m=momentum ;;
               '25 19 * * 1-5'|'25 20 * * 1-5') m=flatten ;;
               '15 21 * * 1-5'|'15 22 * * 1-5') m=report ;;
             esac
@@ -72,7 +73,9 @@ jobs:
         run: |
           case "${{ steps.mode.outputs.mode }}" in
             backtest) python backtest.py ;;
+            momentum-dry) python live_paper.py --momentum-dry ;;
             fetch-data) python data.py --save 400 ;;
+            fetch-long) python data.py --save 2250 --out data/bars_long.csv.gz ;;
             review) python data.py --save 400 && python weekly_review.py && pytest -q ;;
             *)        python live_paper.py --${{ steps.mode.outputs.mode }} ${{ steps.mode.outputs.sched }} ;;
           esac
@@ -82,7 +85,7 @@ jobs:
         run: |
           git config user.name  "trading-bot"
           git config user.email "trading-bot@users.noreply.github.com"
-          for f in live_log.csv daily_results.csv trades.csv backtest_results.txt backtest_trades.csv data/bars_1min.csv.gz weekly_review.md auto_profile.json; do [ -f "$f" ] && git add "$f"; done
+          for f in live_log.csv daily_results.csv trades.csv backtest_results.txt backtest_trades.csv data/bars_1min.csv.gz data/bars_long.csv.gz weekly_review.md auto_profile.json; do [ -f "$f" ] && git add "$f"; done
           if git diff --cached --quiet; then echo "nothing to save"; exit 0; fi
           git commit -m "bot: ${{ steps.mode.outputs.mode }} $(date +%F)"
           for i in 1 2 3; do git pull --rebase -q && git push -q && exit 0; sleep 5; done

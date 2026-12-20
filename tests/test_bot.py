@@ -246,21 +246,36 @@ def test_flatten_window():
 def crons():
     src = open(os.path.join(ROOT, ".github", "workflows", "bot.yml")).read()
     found = re.findall(r"cron:\s*'([^']+)'\s*#\s*(\w+)\s+(EDT|EST)", src)
-    assert len(found) == 6
+    assert len(found) == 5
     return found
 
 
+def expand(field):
+    out = []
+    for part in field.split(","):
+        if "-" in part:
+            a, b = map(int, part.split("-"))
+            out += list(range(a, b + 1))
+        else:
+            out.append(int(part))
+    return out
+
+
 @pytest.mark.parametrize("day", [date(2027, 1, 12), date(2027, 7, 13)])   # winter (EST), summer (EDT)
-def test_exactly_one_cron_per_job_passes_guard(day):
+def test_scheduled_runs_pass_guard_once_per_slot(day):
     from zoneinfo import ZoneInfo
     utc = ZoneInfo("UTC")
     passed = {}
     for expr, job, _ in crons():
-        mi, hr = int(expr.split()[0]), int(expr.split()[1])
-        t_et = datetime(day.year, day.month, day.day, hr, mi, tzinfo=utc).astimezone(ET)
-        if broker.scheduled_run_ok(job, t_et):
-            passed[job] = passed.get(job, 0) + 1
-    assert passed == {"morning": 1, "flatten": 1, "report": 1}
+        mins, hrs = expand(expr.split()[0]), expand(expr.split()[1])
+        for hr in hrs:
+            for mi in mins:
+                t_et = datetime(day.year, day.month, day.day, hr, mi, tzinfo=utc).astimezone(ET)
+                if broker.scheduled_run_ok(job, t_et):
+                    passed.setdefault(job, []).append(t_et.strftime("%H:%M"))
+    assert passed["flatten"] == ["15:25"] and passed["report"] == ["17:15"]
+    assert passed["momentum"] == ["10:03", "10:33", "11:03", "11:33", "12:03", "12:33", "13:03",
+                                  "13:33", "14:03", "14:33", "15:03"]
 
 
 # ------------------------------------------------------------------ report
@@ -364,3 +379,149 @@ def test_weekly_review_rules():
     assert not wr.eligible([s(30, 1.5, 300), s(25, 0.9, -50), s(10, 2.0, 100)])   # one half lost
     assert not wr.eligible([s(30, 1.5, 300), s(10, 1.8, 400), s(10, 2.0, 100)])   # too few trades
     assert not wr.eligible([s(30, 1.5, 300), s(25, 1.8, 400), s(10, 0.5, -100)])  # lost on held-out
+
+
+# ------------------------------------------------------------------ momentum
+
+import momentum as M  # noqa: E402
+
+
+def trend_day(d, start=100.0, step=0.01, open_=None):
+    """Steady climb all day: +step per minute."""
+    out, px = [], start
+    for i, hm in enumerate(minutes("09:30", 390)):
+        o = open_ if (i == 0 and open_ is not None) else px
+        out.append(Bar(datetime(d.year, d.month, d.day, int(hm[:2]), int(hm[3:]), tzinfo=ET),
+                       o, px + 0.02, px - 0.02, px + step, 1000))
+        px += step
+    return out
+
+
+def quiet_history(n=14, wiggle=0.10):
+    """n past sessions whose closes sit `wiggle` above the open all day (0.1% band at 100)."""
+    days = []
+    for k in range(n):
+        d = date(2026, 2, 1) + timedelta(days=k)
+        bars = [bar(d, hm, 100, 100.2, 99.8, 100 + wiggle) for hm in minutes("09:30", 390)]
+        bars[0] = bar(d, "09:30", 100, 100.2, 99.8, 100 + wiggle)
+        days.append(bars)
+    return [(b[0].o, M.minute_closes(b)) for b in days]
+
+
+def test_momentum_bands_and_sigma():
+    hist = quiet_history()
+    assert M.sigma_at(hist[:5], 100) is None                  # not enough history
+    assert abs(M.sigma_at(hist, 100) - 0.001) < 1e-9
+    up, lo = M.bands(101.0, 100.0, 0.01)
+    assert abs(up - 102.01) < 1e-9 and abs(lo - 99.0) < 1e-9   # max/min of open and prev close
+
+
+def test_momentum_decide():
+    assert M.decide(0, 105, 104, 96, 100)[0] == 1
+    assert M.decide(0, 95, 104, 96, 100)[0] == -1
+    assert M.decide(0, 100, 104, 96, 100)[0] == 0
+    assert M.decide(1, 101, 104, 96, 102)[0] == 0             # long exits below its trail
+    assert M.decide(1, 104.5, 104, 96, 105)[0] == 1           # below VWAP but still above the band: hold
+    assert M.decide(1, 106, 104, 96, 105)[0] == 1
+    assert M.decide(1, 95, 104, 96, 100)[0] == -1             # reversal straight to short
+    assert M.decide(-1, 97, 104, 96, 95)[0] == 0              # short exits above min(lower, vwap)
+
+
+def test_momentum_backtest_trend_and_flat():
+    hist = quiet_history()
+    prev = flat_day(D0, 100.0)
+    up = M.simulate_day("QQQ", hist, prev, trend_day(D1), 100_000, M.time(15, 25))
+    assert len(up) == 1 and up[0].side == "long" and up[0].entry_time == "10:00"
+    assert up[0].reason == "flatten" and up[0].pnl > 0
+    assert M.simulate_day("QQQ", hist, prev, flat_day(D1, 100.0), 100_000, M.time(15, 25)) == []
+
+
+def test_check_times():
+    ct = M.check_times()
+    assert ct[0].strftime("%H:%M") == "10:00" and ct[-1].strftime("%H:%M") == "15:00" and len(ct) == 11
+
+
+class MomClient:
+    def __init__(self, qty=0):
+        self.qty, self.orders = qty, []
+
+    def get_all_positions(self):
+        return [SimpleNamespace(symbol="QQQ", qty=str(self.qty))] if self.qty else []
+
+    def submit_order(self, req):
+        side = str(getattr(req.side, "value", req.side))
+        self.qty += req.qty if side == "buy" else -req.qty
+        self.orders.append((side, req.qty, req.client_order_id))
+        return SimpleNamespace(id=len(self.orders), status="filled", filled_avg_price=100.0)
+
+    def get_order_by_id(self, i):
+        return SimpleNamespace(id=i, status="filled", filled_avg_price=100.0)
+
+    def get_account(self):
+        return SimpleNamespace(equity="100000")
+
+
+def _wire_momentum(monkeypatch, tmp_path, client, now):
+    import data
+    import live_paper
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config, "STRATEGY", "momentum")
+    monkeypatch.setattr(config, "PAPER_TRADING_ENABLED", True)
+    monkeypatch.setattr(live_paper, "now_et", lambda: now)
+    monkeypatch.setattr(broker, "now_et", lambda: now)
+    monkeypatch.setattr(live_paper, "paper_client", lambda: client)
+    monkeypatch.setattr(live_paper, "session_info", lambda c, d: (True, D0, M.time(16, 0)))
+    hist_days = []
+    for k in range(14):
+        d = D0 - timedelta(days=20 - k)
+        hist_days += [bar(d, hm, 100, 100.2, 99.8, 100.1) for hm in minutes("09:30", 390)]
+    all_bars = hist_days + flat_day(D0, 100.0) + [b for b in trend_day(D1) if b.t < now]
+    monkeypatch.setattr(data, "fetch_bars", lambda syms, a, b: {"QQQ": all_bars})
+    return live_paper
+
+
+def test_live_momentum_opens_long(monkeypatch, tmp_path):
+    client = MomClient()
+    lp = _wire_momentum(monkeypatch, tmp_path, client, datetime(2026, 3, 10, 10, 3, tzinfo=ET))
+    lp.run_momentum()
+    assert len(client.orders) == 1 and client.orders[0][0] == "buy" and client.qty > 0
+    assert "opened" in open(tmp_path / "live_log.csv").read()
+    lp.run_momentum()                                          # second check: holds, no new order
+    assert len(client.orders) == 1
+
+
+def test_live_momentum_exits_short_then_goes_long(monkeypatch, tmp_path):
+    client = MomClient(qty=-50)
+    lp = _wire_momentum(monkeypatch, tmp_path, client, datetime(2026, 3, 10, 11, 3, tzinfo=ET))
+    lp.run_momentum()
+    assert client.orders[0][:2] == ("buy", 50) and client.orders[1][0] == "buy" and client.qty > 0
+
+
+def test_live_momentum_skips_outside_hours_and_when_off(monkeypatch, tmp_path):
+    client = MomClient()
+    lp = _wire_momentum(monkeypatch, tmp_path, client, datetime(2026, 3, 10, 15, 40, tzinfo=ET))
+    lp.run_momentum()
+    monkeypatch.setattr(config, "PAPER_TRADING_ENABLED", False)
+    lp.run_momentum()
+    monkeypatch.setattr(config, "PAPER_TRADING_ENABLED", True)
+    monkeypatch.setattr(config, "STRATEGY", "ict")
+    lp.run_momentum()
+    assert client.orders == []
+    assert open(tmp_path / "live_log.csv").read().count("skip") == 3
+
+
+def test_morning_run_skips_when_momentum(monkeypatch, tmp_path):
+    import live_paper
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config, "STRATEGY", "momentum")
+    live_paper.run_morning()
+    assert "only trades the sweep+FVG bot" in open(tmp_path / "live_log.csv").read()
+
+
+def test_momentum_dry_run_replays_when_closed(monkeypatch, tmp_path):
+    client = MomClient()
+    lp = _wire_momentum(monkeypatch, tmp_path, client, datetime(2026, 3, 11, 20, 0, tzinfo=ET))
+    monkeypatch.setattr(lp, "session_info", lambda c, d: (False, D1, None))
+    lp.run_momentum(dry=True)
+    log = open(tmp_path / "live_log.csv").read()
+    assert "replaying 2026-03-10 at 15:03" in log and "dry_run_order" in log and client.orders == []

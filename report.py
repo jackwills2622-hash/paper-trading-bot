@@ -101,7 +101,7 @@ def summarize_log(log_rows: list[dict], day: str) -> tuple[int, str]:
         if sweeps:
             bits.append("swept " + ",".join(dict.fromkeys(sweeps)))
         for r in ev:
-            if r["event"] in ("order_placed", "filled", "cancelled", "order_error"):
+            if r["event"] in ("order_placed", "filled", "cancelled", "order_error", "opened", "closed"):
                 bits.append(r["event"].replace("_", " "))
         if bits:
             notes.append(f"{sym}: {'; '.join(bits)}")
