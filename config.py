@@ -52,6 +52,16 @@ MOMENTUM = dict(
     COST_PER_SHARE=0.0045,   # backtest only: slippage allowance per share per side
 )
 
+# Settings chosen by the weekly review (weekly_review.momentum_review), stored in auto_momentum.json.
+# Only these keys can be changed that way.
+import json as _json
+import os as _os
+MOMENTUM_AUTO_KEYS = ("LOOKBACK_DAYS", "BAND_MULT", "FIRST_CHECK")
+_AUTO_MOM = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "auto_momentum.json")
+if _os.path.exists(_AUTO_MOM):
+    with open(_AUTO_MOM) as _f:
+        MOMENTUM.update({k: v for k, v in _json.load(_f).items() if k in MOMENTUM_AUTO_KEYS})
+
 # ---------------------------------------------------------------- sweep + FVG strategy ("ict")
 # Pick a profile. Each one is a branch of your original idea; the numbers are
 # from backtests on Nov 2025 - Dec 2026 IEX data (see STRATEGY_NOTES.md).
@@ -82,8 +92,6 @@ DIRECTIONS = ["long", "short"]   # which sides to trade
 SWEEP_REQUIRE_OPEN_INSIDE = False  # True = sweep bar must also open inside the level
 
 # "auto" = settings chosen by the weekly review (weekly_review.py), stored in auto_profile.json.
-import json as _json
-import os as _os
 _AUTO = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "auto_profile.json")
 if _os.path.exists(_AUTO):
     with open(_AUTO) as _f:

@@ -19,8 +19,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BARS = os.path.join(ROOT, "data", "bars_long.csv.gz")
 
 
-def load(path=BARS):
-    df = pd.read_csv(path)
+def load(paths=(BARS,)):
+    """Bars from one or more saved files (later files win on overlapping minutes)."""
+    df = pd.concat([pd.read_csv(p) for p in paths if os.path.exists(p)], ignore_index=True)
+    df = df.drop_duplicates(["symbol", "t"], keep="last")
     df["t"] = pd.to_datetime(df.t, utc=True).dt.tz_convert("America/New_York")
     df["d"] = df.t.dt.date
     df["m"] = df.t.dt.hour * 60 + df.t.dt.minute - 570
@@ -42,7 +44,15 @@ def load(path=BARS):
     return out
 
 
-A = None
+A = None   # set by use() or main()
+_cache = {}
+
+
+def use(arrays):
+    """Point the simulator at a loaded bar set (clears the band cache)."""
+    global A
+    A = arrays
+    _cache.clear()
 def sigma_tab(S,lb,mult):
     mv=np.abs(S['C']/S['op'][:,None]-1)
     n=len(mv); sig=np.full_like(mv,np.nan)
@@ -52,7 +62,6 @@ def sigma_tab(S,lb,mult):
 def exit_px(S,d,em):
     o=S['O'][d,em:]; k=np.where(~np.isnan(o))[0]
     return o[k[0]] if len(k) else S['C'][d,-1]
-_cache={}
 def run(sym='QQQ',lb=14,mult=1.0,every=30,first=30,last=330,delay=0,exit_m=355,vwap=True,sides=(1,-1),
         cost=0.0045,eq=100_000,lev=None,filt=None,entry_cut=None,trail=None,cstop=False,slip=0.02):
     """returns daily pnl array (len days), trades list. lev: array of leverage per day (default 1).
@@ -133,8 +142,7 @@ def robust(**kw):
 
 # ------------------------------------------------------------------ experiments
 def main():
-    global A
-    A = load()
+    use(load())
     y = years(); tr = (y >= 2021) & (y <= 2023); te = y >= 2024
     Q = A["QQQ"]; dc = Q["lastc"]; n = len(dc); ret = np.r_[np.nan, dc[1:] / dc[:-1] - 1]
 

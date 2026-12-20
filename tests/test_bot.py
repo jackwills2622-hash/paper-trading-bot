@@ -525,3 +525,24 @@ def test_momentum_dry_run_replays_when_closed(monkeypatch, tmp_path):
     lp.run_momentum(dry=True)
     log = open(tmp_path / "live_log.csv").read()
     assert "replaying 2026-03-10 at 15:03" in log and "dry_run_order" in log and client.orders == []
+
+
+def test_momentum_switch_rules():
+    import weekly_review as wr
+    from datetime import date
+    cur = [dict(sharpe=1.0, ann=10.0)] * 3
+    better = [dict(sharpe=1.4, ann=12.0)] * 3
+    one_bad = [dict(sharpe=1.4, ann=12.0), dict(sharpe=1.2, ann=12.0), dict(sharpe=1.4, ann=12.0)]
+    less_money = [dict(sharpe=1.4, ann=12.0)] * 2 + [dict(sharpe=1.4, ann=9.0)]
+    today = date(2027, 2, 6)
+    assert wr.mom_switch_decision(cur, {"a": ({}, one_bad), "b": ({}, less_money)}, None, today) is None
+    name, p, st = wr.mom_switch_decision(cur, {"a": ({"x": 1}, better), "b": ({}, one_bad)}, None, today)
+    assert name == "a" and p == {"x": 1}
+    assert wr.mom_switch_decision(cur, {"a": ({}, better)}, "2027-01-20", today) is None   # too soon
+    assert wr.mom_switch_decision(cur, {"a": ({}, better)}, "2027-01-02", today) is not None
+
+
+def test_mom_settings_maps_check_times():
+    import weekly_review as wr
+    s = wr.mom_settings(dict(config.MOMENTUM, FIRST_CHECK="10:30"))
+    assert s["first"] == 60 and s["last"] == 330 and s["every"] == 30
