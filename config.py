@@ -60,9 +60,9 @@ MOMENTUM_SECOND_ENABLED = False
 
 
 # Alternative second strategy: 5-minute opening range breakout on SMH (orb.py), one entry run at
-# ~9:36 AM ET with a bracket order; the 3:25 PM flatten closes whatever is left. Off until approved.
+# ~9:36 AM ET with a bracket order; the 3:25 PM flatten closes whatever is left. James switched it on 2026-12-20.
 ORB = dict(SYMBOL="SMH", LEVERAGE=0.5, REWARD_RISK=10.0, LATEST_ENTRY="09:50")
-ORB_ENABLED = False
+ORB_ENABLED = True
 
 
 def momentum_legs() -> list[tuple[str, float]]:

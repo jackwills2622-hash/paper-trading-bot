@@ -140,3 +140,5 @@ The momentum rules only work on QQQ/SPY/SMH (big-tech-driven ETFs). SPY ORB coll
 Both finalists are built and OFF: `config.ORB_ENABLED` (SMH ORB, `orb.py`, `live_paper.py --orb`)
 and `config.MOMENTUM_SECOND_ENABLED` (SPY momentum inside the 30-minute runs). Turning ORB on
 also needs its two crons ('36 13 * * 1-5' EDT, '36 14 * * 1-5' EST, mode orb, window 09:35-09:50).
+
+**2026-12-20: James picked SMH ORB at 0.5x; ORB_ENABLED = True and its crons are on (first trade Mon Dec 21).**

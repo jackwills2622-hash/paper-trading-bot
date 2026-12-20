@@ -8,6 +8,8 @@ on:
     # momentum: every 30 min at :03/:33 over 14:00-20:59 UTC. That covers 10:03 AM - 3:03 PM ET in
     # both seasons; the runs outside 9:58-3:20 ET skip themselves.
     - cron: '3,33 14-20 * * 1-5'  # momentum EDT+EST
+    - cron: '36 13 * * 1-5'   # SMH opening range breakout EDT (9:36 AM EDT)
+    - cron: '36 14 * * 1-5'   # SMH opening range breakout EST (9:36 AM EST)
     - cron: '25 19 * * 1-5'   # flatten EDT  (3:25 PM EDT)
     - cron: '25 20 * * 1-5'   # flatten EST  (3:25 PM EST)
     - cron: '15 21 * * 1-5'   # report EDT   (5:15 PM EDT)
@@ -57,6 +59,7 @@ jobs:
           if [ "${{ github.event_name }}" = "schedule" ]; then
             case "${{ github.event.schedule }}" in
               '3,33 14-20 * * 1-5') m=momentum ;;
+              '36 13 * * 1-5'|'36 14 * * 1-5') m=orb ;;
               '25 19 * * 1-5'|'25 20 * * 1-5') m=flatten ;;
               '15 21 * * 1-5'|'15 22 * * 1-5') m=report ;;
             esac

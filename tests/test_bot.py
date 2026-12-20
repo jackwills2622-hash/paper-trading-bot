@@ -601,10 +601,9 @@ def test_orb_plan_long_short_and_none():
     assert ORB.orb_plan(flat, 100, 100_000, cfg) is None
 
 
-def test_live_orb_off_by_default_and_late_guard(monkeypatch, tmp_path):
+def test_live_orb_switch_and_late_guard(monkeypatch, tmp_path):
     import data
     import live_paper
-    assert config.ORB_ENABLED is False
     client = MultiMomClient()
     client.get_orders = lambda req: []
     monkeypatch.chdir(tmp_path)
@@ -615,6 +614,7 @@ def test_live_orb_off_by_default_and_late_guard(monkeypatch, tmp_path):
           for i, hm in enumerate(minutes("09:30", 8))]
     monkeypatch.setattr(data, "fetch_bars", lambda syms, a, b: {"SMH": up})
     monkeypatch.setattr(live_paper, "now_et", lambda: datetime(2026, 3, 10, 9, 38, tzinfo=ET))
+    monkeypatch.setattr(config, "ORB_ENABLED", False)
     live_paper.run_orb()
     assert client.orders == []                                     # off
     monkeypatch.setattr(config, "ORB_ENABLED", True)
