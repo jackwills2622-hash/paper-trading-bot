@@ -110,3 +110,33 @@ Also failed: weekday filters (flip between periods), trading against the gap, "l
 - Volatility-targeted sizing (the paper's own method) is the only change that never hurt: same Sharpe,
   smaller size in wild markets. With a leverage cap above 1x it raises return and drawdown together.
 - Weekly re-tuning of this strategy would chase noise; better to monitor it against these backtest numbers.
+
+# Round 4 (2026-12-20): a second paper strategy that never trades QQQ
+
+Data: `data/bars_research.csv.gz` (mode `fetch-research`), IEX 1-min bars Oct 2020 - Dec 2026 for
+IWM, DIA, GLD, TLT, SMH, XLE. IEX is thin for some (DIA ~350 full days, GLD ~820, SMH ~970 mostly
+2022 onward). Script: `research/second_strategy_lab.py`. Same split: 2021-2023 vs 2024-2026.
+
+| alone, $100k at 1x | 2021-23 Sharpe | 2024-26 Sharpe | 2024-26 %/yr | DD |
+|---|---|---|---|---|
+| SPY momentum | 1.42 | 0.88 | 4.4 | $3,165 |
+| SMH momentum | 0.72 | 0.92 | 10.9 | $9,116 |
+| SMH 5-min ORB | 1.87 | 0.77 | 13.0 | $12,518 |
+| SPY 5-min ORB | 0.84 | 0.63 | 3.6 | $5,130 |
+| IWM, TLT, XLE momentum | < 0 | < 0 | | |
+| IWM, TLT, DIA, GLD, XLE ORB | mixed | 0.4 or less | | |
+
+The momentum rules only work on QQQ/SPY/SMH (big-tech-driven ETFs). SPY ORB collapses with a
+5-minute late entry (Sharpe 0.05); SMH ORB holds (0.58-0.82 at 0-10 min late).
+
+| one account, QQQ momentum 1x + | 2021-23 Sharpe | 2024-26 Sharpe | 2024-26 %/yr | 2024-26 DD |
+|---|---|---|---|---|
+| nothing | 1.43 | 1.32 | 10.7 | $5,467 |
+| SMH ORB at 0.5x | 1.65 | 1.30 | 16.6 | $6,510 |
+| SPY momentum at 0.5x | 1.51 | 1.29 | 12.9 | $6,565 |
+| SPY ORB at 0.5x | 1.47 | 1.36 | 12.4 | $6,292 |
+| SMH momentum at 0.5x | 1.31 | 1.28 | 15.7 | $9,063 |
+
+Both finalists are built and OFF: `config.ORB_ENABLED` (SMH ORB, `orb.py`, `live_paper.py --orb`)
+and `config.MOMENTUM_SECOND_ENABLED` (SPY momentum inside the 30-minute runs). Turning ORB on
+also needs its two crons ('36 13 * * 1-5' EDT, '36 14 * * 1-5' EST, mode orb, window 09:35-09:50).

@@ -17,7 +17,7 @@ on:
       mode:
         description: What to run
         type: choice
-        options: [check, momentum, momentum-dry, morning, flatten, report, backtest, dry-run, fetch-data, fetch-long, fetch-research, review]
+        options: [check, momentum, momentum-dry, orb, orb-dry, morning, flatten, report, backtest, dry-run, fetch-data, fetch-long, fetch-research, review]
         default: check
       scheduled:
         description: Treat as a scheduled run (skip if wrong hour). Used by the backup tasks.
@@ -74,6 +74,7 @@ jobs:
           case "${{ steps.mode.outputs.mode }}" in
             backtest) python backtest.py ;;
             momentum-dry) python live_paper.py --momentum-dry ;;
+            orb-dry) python live_paper.py --orb-dry ;;
             fetch-data) python data.py --save 400 ;;
             fetch-long) python data.py --save 2250 --out data/bars_long.csv.gz ;;
             fetch-research) python data.py --save 2250 --symbols IWM,DIA,GLD,TLT,SMH,XLE --out data/bars_research.csv.gz ;;
