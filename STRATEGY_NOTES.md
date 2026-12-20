@@ -61,3 +61,16 @@ strategies (traderssecondbrain.com) show the same thing: most lose once the rule
   every 15/60 min. SPY: Sharpe 1.0, but weak since 2024 (0.4-0.7).
 - **5-min opening range breakout** (Zarattini & Aziz 2023): avg +0.18R (QQQ) / +0.21R (SPY) per trade,
   Sharpe 0.6-0.9, flat years (2023 QQQ, 2024 SPY). An independent futures replication found costs eat it.
+
+## Live version (momentum.py), backtest Oct 2020 - Dec 2026, QQQ, $100k at 1x, $0.0045/share/side
+Checks 10:00-15:00 every 30 min, exit at the 3:25 PM flatten.
+| | trades | win | PF | P&L | max DD |
+|---|---|---|---|---|---|
+| all | 1,191 | 43% | 1.44 | +$84,247 | $5,577 |
+| 2021 | 194 | 43% | 1.54 | +$14,326 | $3,887 |
+| 2022 | 235 | 41% | 1.25 | +$13,905 | $5,577 |
+| 2023 | 191 | 43% | 1.66 | +$16,562 | $1,805 |
+| 2024 | 186 | 43% | 1.44 | +$11,269 | $2,612 |
+| 2025 | 178 | 45% | 1.41 | +$11,562 | $4,528 |
+| 2026 | 185 | 46% | 1.57 | +$16,537 | $2,734 |
+With fills 5 minutes late (GitHub cron delays): PF 1.33, +$63,579, max DD $6,021.

@@ -2,7 +2,8 @@
 
     python live_paper.py --check      # test keys, confirm paper account, fetch data
     python live_paper.py --dry-run    # replay the latest session, print what it would do, no orders
-    python live_paper.py --morning    # trade the 10:00-11:00 window, then exit
+    python live_paper.py --morning    # sweep+FVG strategy: trade the 10:00-11:00 window, then exit
+    python live_paper.py --momentum   # momentum strategy: one 30-minute check (run every 30 min)
     python live_paper.py --flatten    # cancel all orders + close all positions (3:20-4:00 PM ET only)
     python live_paper.py --report     # same as `python report.py`
 
@@ -118,6 +119,9 @@ def describe(setup: Setup) -> str:
 def run_morning(dry: bool = False):
     from data import fetch_bars, regular_session, split_by_day
     mode = "morning"
+    if config.STRATEGY != "ict":
+        log_event(mode, "", "skip", f"STRATEGY is {config.STRATEGY!r}; the morning run only trades the sweep+FVG bot")
+        return
     if not config.PAPER_TRADING_ENABLED and not dry:
         log_event(mode, "", "skip", "PAPER_TRADING_ENABLED is False in config.py")
         return
@@ -229,6 +233,120 @@ def run_morning(dry: bool = False):
         do_flatten(client, mode)
 
 
+# ------------------------------------------------------------------ momentum
+
+def _position(client, symbol) -> tuple[int, int]:
+    """(direction, shares) of our open position in symbol."""
+    for p in client.get_all_positions():
+        if p.symbol == symbol:
+            q = int(float(p.qty))
+            return (1 if q > 0 else -1 if q < 0 else 0), abs(q)
+    return 0, 0
+
+
+def _market(client, symbol, qty, side, tag):
+    from alpaca.trading.enums import OrderSide, TimeInForce
+    from alpaca.trading.requests import MarketOrderRequest
+    o = client.submit_order(MarketOrderRequest(symbol=symbol, qty=qty, time_in_force=TimeInForce.DAY,
+                                               side=OrderSide.BUY if side == "buy" else OrderSide.SELL,
+                                               client_order_id=tag))
+    for _ in range(30):                       # wait up to ~30 s for the fill
+        o = client.get_order_by_id(o.id)
+        if str(getattr(o.status, "value", o.status)) in ("filled", "canceled", "expired", "rejected"):
+            break
+        _time.sleep(1)
+    return o
+
+
+def run_momentum(dry: bool = False):
+    import momentum as M
+    from data import fetch_bars, regular_session, split_by_day
+    mode = "momentum"
+    if config.STRATEGY != "momentum":
+        log_event(mode, "", "skip", f"STRATEGY is {config.STRATEGY!r}")
+        return
+    if not config.PAPER_TRADING_ENABLED and not dry:
+        log_event(mode, "", "skip", "PAPER_TRADING_ENABLED is False in config.py")
+        return
+    client = paper_client()
+    now = now_et()
+    today = now.date()
+    is_open, prev_day, close_t = session_info(client, today)
+    sym = config.MOMENTUM["SYMBOL"]
+    first, last = M.check_times()[0], M.check_times()[-1]
+    in_hours = first <= now.time() <= (datetime.combine(today, last) + timedelta(minutes=20)).time()
+    replay = dry and not (is_open and in_hours)
+    if replay:
+        # Dry run outside trading hours: replay the last check of the latest session instead.
+        bars = fetch_bars([sym], now - timedelta(days=35), now)
+        sessions_seen = sorted(split_by_day(regular_session(bars.get(sym, []))))
+        if len(sessions_seen) < 2:
+            log_event(mode, sym, "no_data", "no recent sessions to replay")
+            return
+        today, prev_day, close_t = sessions_seen[-1], sessions_seen[-2], None
+        now = datetime.combine(today, last, ET) + timedelta(minutes=3)
+        log_event(mode, sym, "replay", f"dry run outside hours: replaying {today} at {now:%H:%M}")
+    elif not is_open:
+        log_event(mode, "", "skip", "market closed today")
+        return
+    # Early close (e.g. 1 PM): no new checks in the last 40 minutes, flatten in the last 35.
+    if close_t and close_t < hhmm("16:00"):
+        close_dt = datetime.combine(today, close_t, ET)
+        if now >= close_dt - timedelta(minutes=35):
+            log_event(mode, "", "early_close", f"market closes {close_t}; flattening")
+            if not dry:
+                do_flatten(client, mode)
+            return
+    if not replay and not in_hours:
+        log_event(mode, "", "skip", f"{now:%H:%M} is outside the check times {first:%H:%M}-{last:%H:%M}")
+        return
+
+    if not replay:
+        bars = fetch_bars([sym], now - timedelta(days=35), now)
+    days = split_by_day(regular_session(bars.get(sym, [])))
+    today_b = [b for b in days.pop(today, []) if b.t + timedelta(minutes=1) <= now]
+    prev_b = days.get(prev_day, [])
+    hist_days = [d for d in days if d < today and len(days[d]) >= 200]
+    history = [(days[d][0].o, M.minute_closes(days[d])) for d in hist_days]
+    if not today_b or not prev_b:
+        log_event(mode, sym, "no_data", f"today bars {len(today_b)}, previous session bars {len(prev_b)}")
+        return
+    m = min(M.minute_index(today_b[-1].t), M.SESSION_MINUTES - 1)
+    sigma = M.sigma_at(history, m)
+    if sigma is None:
+        log_event(mode, sym, "no_data", f"only {len(history)} past sessions for the band")
+        return
+    px = today_b[-1].c
+    upper, lower = M.bands(today_b[0].o, prev_b[-1].c, sigma)
+    vw = M.vwap(today_b)
+    pos, held = (0, 0) if replay else _position(client, sym)
+    new, why = M.decide(pos, px, upper, lower, vw)
+    log_event(mode, sym, "check", f"{today_b[-1].t:%H:%M} price {px:.2f} band {lower:.2f}-{upper:.2f} "
+              f"vwap {vw:.2f} position {pos:+d} ({held} sh): {why}")
+    if new == pos:
+        return
+    if dry:
+        log_event(mode, sym, "dry_run_order", f"would go from {pos:+d} to {new:+d}")
+        return
+    stamp = f"{config.ORDER_TAG}-mom-{now:%Y%m%d-%H%M%S}"
+    if pos:
+        o = _market(client, sym, held, "sell" if pos > 0 else "buy", stamp + "-x")
+        log_event(mode, sym, "closed", f"{held} sh, status {getattr(o.status, 'value', o.status)}, "
+                  f"avg {o.filled_avg_price}")
+        if _position(client, sym)[0] != 0:
+            log_event(mode, sym, "order_error", "position still open after exit order; not opening a new one")
+            return
+    if new:
+        equity = float(client.get_account().equity)
+        qty = M.shares_for(equity, px)
+        if qty < 1:
+            log_event(mode, sym, "order_error", f"size 0 at equity {equity}")
+            return
+        o = _market(client, sym, qty, "buy" if new > 0 else "sell", stamp + "-e")
+        log_event(mode, sym, "opened", f"{'long' if new > 0 else 'short'} {qty} sh, status "
+                  f"{getattr(o.status, 'value', o.status)}, avg {o.filled_avg_price}")
+
+
 # ------------------------------------------------------------------ flatten
 
 def do_flatten(client, mode="flatten"):
@@ -269,13 +387,16 @@ def main(argv=None):
     g.add_argument("--check", action="store_true")
     g.add_argument("--dry-run", action="store_true")
     g.add_argument("--morning", action="store_true")
+    g.add_argument("--momentum", action="store_true")
+    g.add_argument("--momentum-dry", action="store_true", help="one momentum check, no orders")
     g.add_argument("--flatten", action="store_true")
     g.add_argument("--report", action="store_true")
     ap.add_argument("--scheduled", action="store_true",
                     help="started by a schedule: skip if this is the wrong-hour twin run")
     args = ap.parse_args(argv)
 
-    mode = next(m for m in ("check", "dry_run", "morning", "flatten", "report") if getattr(args, m))
+    mode = next(m for m in ("check", "dry_run", "morning", "momentum", "momentum_dry", "flatten", "report")
+                if getattr(args, m))
     if args.scheduled and not scheduled_run_ok(mode, now_et()):
         log_event(mode, "", "skip_wrong_hour", f"scheduled run landed at {now_et():%H:%M} ET")
         return 0
@@ -285,6 +406,10 @@ def main(argv=None):
         run_dry()
     elif mode == "morning":
         run_morning()
+    elif mode == "momentum":
+        run_momentum()
+    elif mode == "momentum_dry":
+        run_momentum(dry=True)
     elif mode == "flatten":
         run_flatten()
     elif mode == "report":

@@ -32,7 +32,27 @@ FLATTEN_ALLOWED_END = "16:00"
 # minutes before the close, because the 3:25 PM run would be too late.
 EARLY_CLOSE_FLATTEN_MINUTES = 10
 
-# ---------------------------------------------------------------- strategy
+# ---------------------------------------------------------------- which strategy trades
+# "momentum" = QQQ noise-area intraday momentum (momentum.py), checked every 30 min.
+# "ict"      = the original sweep + FVG bot (strategy.py), 10:00-11:00 morning run.
+# Research (STRATEGY_NOTES.md): the sweep + FVG profiles lost money over Oct 2020 - Nov 2025;
+# the momentum strategy made money in every year 2021-2026.
+STRATEGY = "momentum"
+
+MOMENTUM = dict(
+    SYMBOL="QQQ",
+    LOOKBACK_DAYS=14,        # sessions averaged for the "normal move" band
+    BAND_MULT=1.0,           # band width multiplier (paper default 1)
+    USE_VWAP_STOP=True,      # trail with max(band, VWAP) for longs / min(band, VWAP) for shorts
+    SIDES=["long", "short"],
+    FIRST_CHECK="10:00",
+    LAST_CHECK="15:00",      # positions still open are closed by the 3:25 PM flatten run
+    CHECK_EVERY_MIN=30,
+    LEVERAGE=1.0,            # position value = account equity x this (paper money)
+    COST_PER_SHARE=0.0045,   # backtest only: slippage allowance per share per side
+)
+
+# ---------------------------------------------------------------- sweep + FVG strategy ("ict")
 # Pick a profile. Each one is a branch of your original idea; the numbers are
 # from backtests on Nov 2025 - Dec 2026 IEX data (see STRATEGY_NOTES.md).
 STRATEGY_PROFILE = "early_sweep"
@@ -88,6 +108,7 @@ BACKTEST_DAYS = 90           # calendar days back from today
 # hour falls outside its window and skips itself.
 SCHEDULE_WINDOWS = {
     "morning": ("09:25", "10:30"),
+    "momentum": ("09:58", "15:20"),
     "flatten": ("15:20", "16:00"),
     "report": ("16:45", "18:05"),
 }
