@@ -28,3 +28,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-21 15:04:57,2026-12-21,momentum,QQQ,check,15:03 price 676.06 band 670.55-687.20 vwap 676.19 position +0 (0 sh): flat; inside bands 670.55-687.20
 2026-12-21 15:24:27,2026-12-21,flatten,SMH,closing,qty -107 unrealized 490.679958
 2026-12-21 15:24:33,2026-12-21,flatten,,flat,"positions left 0, open orders 0"
+2026-12-21 15:33:00,2026-12-21,momentum,,skip_wrong_hour,scheduled run landed at 15:33 ET
