@@ -5,3 +5,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-20 01:17:34,2026-12-20,momentum,QQQ,replay,dry run outside hours: replaying 2026-12-18 at 15:03
 2026-12-20 01:17:34,2026-12-20,momentum,QQQ,check,15:02 price 677.04 band 658.44-673.98 vwap 672.04 position +0 (0 sh): flat; long: 677.04 > upper 673.98
 2026-12-20 01:17:34,2026-12-20,momentum,QQQ,dry_run_order,would go from +0 to +1
+2026-12-21 09:25:50,2026-12-21,orb,,skip_wrong_hour,scheduled run landed at 09:25 ET
