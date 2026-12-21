@@ -246,7 +246,7 @@ def test_flatten_window():
 def crons():
     src = open(os.path.join(ROOT, ".github", "workflows", "bot.yml")).read()
     found = re.findall(r"cron:\s*'([^']+)'\s*#\s*(\w+)\s+(EDT|EST)", src)
-    assert len(found) == 5
+    assert len(found) == 6
     return found
 
 
@@ -274,6 +274,7 @@ def test_scheduled_runs_pass_guard_once_per_slot(day):
                 if broker.scheduled_run_ok(job, t_et):
                     passed.setdefault(job, []).append(t_et.strftime("%H:%M"))
     assert passed["flatten"] == ["15:25"] and passed["report"] == ["17:15"]
+    assert passed["orb"] == ["09:31", "09:37", "09:43"]
     assert passed["momentum"] == ["10:03", "10:33", "11:03", "11:33", "12:03", "12:33", "13:03",
                                   "13:33", "14:03", "14:33", "15:03"]
 
@@ -625,3 +626,35 @@ def test_live_orb_switch_and_late_guard(monkeypatch, tmp_path):
     monkeypatch.setattr(live_paper, "paper_client", lambda: client2)
     live_paper.run_orb()
     assert client2.orders == []                                    # too late
+
+
+def test_live_orb_early_run_waits_for_the_range(monkeypatch, tmp_path):
+    import data
+    import live_paper
+    client = MultiMomClient()
+    client.get_orders = lambda req: []
+    clock = {"now": datetime(2026, 3, 10, 9, 25, tzinfo=ET)}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config, "PAPER_TRADING_ENABLED", True)
+    monkeypatch.setattr(config, "ORB_ENABLED", True)
+    monkeypatch.setattr(live_paper, "paper_client", lambda: client)
+    monkeypatch.setattr(live_paper, "session_info", lambda c, d: (True, D0, M.time(16, 0)))
+    monkeypatch.setattr(live_paper, "now_et", lambda: clock["now"])
+    slept = []
+
+    def fake_sleep_until(t):
+        slept.append(t)
+        clock["now"] = t
+    monkeypatch.setattr(live_paper, "_sleep_until", fake_sleep_until)
+    up = [bar(D1, hm, 100 + i * 0.1, 100.15 + i * 0.1, 99.9 + i * 0.1, 100.1 + i * 0.1)
+          for i, hm in enumerate(minutes("09:30", 6))]
+    monkeypatch.setattr(data, "fetch_bars", lambda syms, a, b: {"SMH": up})
+    live_paper.run_orb()
+    assert slept and slept[0].strftime("%H:%M:%S") == "09:35:15"
+    assert len(client.orders) == 1 and client.orders[0][3] == "SMH"
+    clock["now"] = datetime(2026, 3, 10, 9, 10, tzinfo=ET)      # far too early: skip, no wait
+    slept.clear(); client.orders.clear()
+    live_paper.run_orb()
+    assert not slept and client.orders == []
+    assert broker.scheduled_run_ok("orb", datetime(2026, 3, 10, 9, 25, tzinfo=ET))
+    assert not broker.scheduled_run_ok("orb", datetime(2026, 3, 10, 8, 37, tzinfo=ET))

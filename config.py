@@ -61,7 +61,9 @@ MOMENTUM_SECOND_ENABLED = False
 
 # Alternative second strategy: 5-minute opening range breakout on SMH (orb.py), one entry run at
 # ~9:36 AM ET with a bracket order; the 3:25 PM flatten closes whatever is left. James switched it on 2026-12-20.
-ORB = dict(SYMBOL="SMH", LEVERAGE=0.5, REWARD_RISK=10.0, LATEST_ENTRY="09:50")
+ORB = dict(SYMBOL="SMH", LEVERAGE=0.5, REWARD_RISK=10.0,
+           EARLIEST_START="09:20",   # a run that starts earlier skips; 09:20-09:35 waits until 09:35
+           LATEST_ENTRY="09:50")     # a run that starts later skips (late entries lose the edge)
 ORB_ENABLED = True
 
 
@@ -138,7 +140,7 @@ BACKTEST_DAYS = 90           # calendar days back from today
 SCHEDULE_WINDOWS = {
     "morning": ("09:25", "10:30"),
     "momentum": ("09:58", "15:20"),
-    "orb": ("09:35", "09:50"),
+    "orb": ("09:20", "09:50"),
     "flatten": ("15:20", "16:00"),
     "report": ("16:45", "18:05"),
 }
