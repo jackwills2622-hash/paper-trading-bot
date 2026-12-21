@@ -380,8 +380,8 @@ def run_orb(dry: bool = False):
     if not is_open:
         log_event(mode, "", "skip", "market closed today")
         return
-    if not (hhmm("09:35") <= now.time() <= hhmm(cfg["LATEST_ENTRY"])):
-        log_event(mode, sym, "skip", f"{now:%H:%M} is outside 09:35-{cfg['LATEST_ENTRY']}; too late for a fair entry")
+    if not (hhmm(cfg["EARLIEST_START"]) <= now.time() <= hhmm(cfg["LATEST_ENTRY"])):
+        log_event(mode, sym, "skip", f"{now:%H:%M} is outside {cfg['EARLIEST_START']}-{cfg['LATEST_ENTRY']}")
         return
     if close_t and close_t < hhmm("16:00"):
         log_event(mode, sym, "skip", f"early close at {close_t}")
@@ -389,6 +389,10 @@ def run_orb(dry: bool = False):
     if any(f"-orb-{today:%Y%m%d}" in (o.client_order_id or "") for o in _today_orders(client, today)):
         log_event(mode, sym, "skip", "already traded today")
         return
+    if now.time() < hhmm("09:35"):
+        # GitHub starts scheduled runs early or late by many minutes; an early run waits for the range.
+        _sleep_until(datetime.combine(today, hhmm("09:35"), ET) + timedelta(seconds=15))
+        now = now_et()
     bars = split_by_day(regular_session(fetch_bars([sym], now - timedelta(hours=1), now).get(sym, [])))
     today_b = [b for b in bars.get(today, []) if b.t + timedelta(minutes=1) <= now]
     first5 = [b for b in today_b if b.t.time() < hhmm("09:35")]
