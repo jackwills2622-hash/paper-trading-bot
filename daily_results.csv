@@ -1,0 +1,2 @@
+date,start_balance,end_balance,day_pnl,total_pnl,trades,wins,losses,setups_seen,notes
+2026-12-21,100000.00,100492.82,492.82,492.82,1,1,0,0,morning skip: STRATEGY is 'momentum'; the morning run only trades the sweep+FVG bot
