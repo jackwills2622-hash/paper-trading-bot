@@ -10,3 +10,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-21 09:35:47,2026-12-21,orb,SMH,check,"5-min range 466.06-470.02, open 469.13 close 466.86, price 466.86: short 107 sh stop 470.02 target 435.26"
 2026-12-21 09:35:47,2026-12-21,orb,SMH,opened,"short 107 sh bracket, status pending_new"
 2026-12-21 09:39:07,2026-12-21,orb,SMH,skip,already traded today
+2026-12-21 09:47:14,2026-12-21,momentum,,skip_wrong_hour,scheduled run landed at 09:47 ET
