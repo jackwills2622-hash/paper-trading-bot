@@ -15,3 +15,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-21 10:43:05,2026-12-21,momentum,QQQ,check,10:42 price 675.71 band 673.71-684.03 vwap 677.12 position +0 (0 sh): flat; inside bands 673.71-684.03
 2026-12-21 11:40:50,2026-12-21,momentum,QQQ,check,11:39 price 674.82 band 672.20-685.55 vwap 676.84 position +0 (0 sh): flat; inside bands 672.20-685.55
 2026-12-21 11:44:31,2026-12-21,momentum,QQQ,check,11:43 price 673.95 band 672.37-685.38 vwap 676.81 position +0 (0 sh): flat; inside bands 672.37-685.38
+2026-12-21 12:05:14,2026-12-21,momentum,QQQ,check,12:04 price 674.94 band 672.47-685.28 vwap 676.72 position +0 (0 sh): flat; inside bands 672.47-685.28
