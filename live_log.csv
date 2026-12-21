@@ -13,3 +13,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-21 09:47:14,2026-12-21,momentum,,skip_wrong_hour,scheduled run landed at 09:47 ET
 2026-12-21 10:22:59,2026-12-21,orb,,skip_wrong_hour,scheduled run landed at 10:22 ET
 2026-12-21 10:43:05,2026-12-21,momentum,QQQ,check,10:42 price 675.71 band 673.71-684.03 vwap 677.12 position +0 (0 sh): flat; inside bands 673.71-684.03
+2026-12-21 11:40:50,2026-12-21,momentum,QQQ,check,11:39 price 674.82 band 672.20-685.55 vwap 676.84 position +0 (0 sh): flat; inside bands 672.20-685.55
