@@ -50,3 +50,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-23 09:39:04,2026-12-23,orb,SMH,skip,already traded today
 2026-12-23 09:45:08,2026-12-23,momentum,,skip_wrong_hour,scheduled run landed at 09:45 ET
 2026-12-23 10:16:20,2026-12-23,orb,,skip_wrong_hour,scheduled run landed at 10:16 ET
+2026-12-23 10:41:50,2026-12-23,momentum,QQQ,check,10:40 price 670.76 band 664.09-673.28 vwap 670.83 position +0 (0 sh): flat; inside bands 664.09-673.28
