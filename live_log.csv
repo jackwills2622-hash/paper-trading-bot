@@ -60,3 +60,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-23 15:21:02,2026-12-23,check,,ok,equity=102118.24
 2026-12-23 15:24:30,2026-12-23,flatten,SMH,closing,qty 115 unrealized 1129.3
 2026-12-23 15:24:35,2026-12-23,flatten,,flat,"positions left 0, open orders 0"
+2026-12-23 15:32:26,2026-12-23,momentum,,skip_wrong_hour,scheduled run landed at 15:32 ET
