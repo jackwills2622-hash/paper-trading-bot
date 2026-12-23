@@ -57,3 +57,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-23 13:42:10,2026-12-23,momentum,QQQ,check,13:41 price 674.78 band 662.00-675.37 vwap 671.99 position +0 (0 sh): flat; inside bands 662.00-675.37
 2026-12-23 14:41:33,2026-12-23,momentum,QQQ,check,14:40 price 675.00 band 662.08-675.30 vwap 672.45 position +0 (0 sh): flat; inside bands 662.08-675.30
 2026-12-23 15:05:21,2026-12-23,flatten,,skip_wrong_hour,scheduled run landed at 15:05 ET
+2026-12-23 15:21:02,2026-12-23,check,,ok,equity=102118.24
