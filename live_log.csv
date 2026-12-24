@@ -75,3 +75,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-24 13:37:53,2026-12-24,momentum,,flat,"positions left 0, open orders 0"
 2026-12-24 14:39:23,2026-12-24,momentum,,early_close,market closes 13:00:00; flattening
 2026-12-24 14:39:28,2026-12-24,momentum,,flat,"positions left 0, open orders 0"
+2026-12-24 15:03:45,2026-12-24,flatten,,skip_wrong_hour,scheduled run landed at 15:03 ET
