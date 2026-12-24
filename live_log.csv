@@ -71,3 +71,5 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-24 11:40:49,2026-12-24,momentum,QQQ,check,11:39 price 682.22 band 671.70-684.56 vwap 681.98 position +0 (0 sh): flat; inside bands 671.70-684.56
 2026-12-24 12:36:15,2026-12-24,momentum,,early_close,market closes 13:00:00; flattening
 2026-12-24 12:36:20,2026-12-24,momentum,,flat,"positions left 0, open orders 0"
+2026-12-24 13:37:48,2026-12-24,momentum,,early_close,market closes 13:00:00; flattening
+2026-12-24 13:37:53,2026-12-24,momentum,,flat,"positions left 0, open orders 0"
