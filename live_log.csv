@@ -82,3 +82,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-24 16:13:36,2026-12-24,momentum,,skip_wrong_hour,scheduled run landed at 16:13 ET
 2026-12-25 09:15:14,2026-12-25,orb,,skip_wrong_hour,scheduled run landed at 09:15 ET
 2026-12-25 09:39:39,2026-12-25,orb,,skip,market closed today
+2026-12-25 09:41:11,2026-12-25,momentum,,skip_wrong_hour,scheduled run landed at 09:41 ET
