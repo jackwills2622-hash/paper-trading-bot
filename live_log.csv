@@ -90,3 +90,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-25 13:05:20,2026-12-25,momentum,,skip,market closed today
 2026-12-25 14:16:07,2026-12-25,momentum,,skip,market closed today
 2026-12-25 14:59:09,2026-12-25,flatten,,skip_wrong_hour,scheduled run landed at 14:59 ET
+2026-12-25 15:02:05,2026-12-25,momentum,,skip,market closed today
