@@ -33,7 +33,7 @@ in this repo, which a Claude scheduled task copies into a Google Sheet.
 | `data.py` | 1-min IEX bars from Alpaca |
 | `broker.py` | paper-only client, safety checks, log, schedule guards |
 | `backtest.py` | last 90 days: win rate, profit factor, P&L, max drawdown |
-| `live_paper.py` | `--check`, `--dry-run`, `--morning`, `--flatten`, `--report` |
+| `live_paper.py` | `--check`, `--dry-run`, `--morning`, `--momentum`, `--momentum-session`, `--orb`, `--flatten`, `--report` |
 | `report.py` | writes `daily_results.csv` and `trades.csv` (re-running a day replaces it) |
 | `tests/` | offline unit tests (`pytest -q`) |
 
@@ -45,15 +45,23 @@ in this repo, which a Claude scheduled task copies into a Google Sheet.
 ## Schedule (`.github/workflows/bot.yml`, Mon-Fri, cron is UTC)
 | job | EDT cron (summer) | EST cron (winter) | allowed ET window for scheduled runs |
 |---|---|---|---|
-| momentum | `3,33 14-20 * * 1-5` (one line for both seasons) | | 9:58 AM-3:20 PM |
+| momentum | `3,33 13-20 * * 1-5` (one line for both seasons) | | 9:15 AM-3:20 PM |
 | flatten | `25 19 * * 1-5` | `25 20 * * 1-5` | 3:20-4:00 PM |
 | report | `15 21 * * 1-5` | `15 22 * * 1-5` | 4:45-6:05 PM |
 
 The morning (sweep + FVG) job has no schedule while `STRATEGY` is "momentum"; run it by hand if
 you switch back. The twin that lands at the wrong hour logs `skip_wrong_hour` and exits. Manual runs: Actions tab ->
 trading-bot -> Run workflow -> pick check / morning / flatten / report / backtest / dry-run.
-Only one run at a time (concurrency group). Holidays are skipped via Alpaca's calendar; on early-close
-days the morning run flattens 10 minutes before the close.
+
+**All-day session.** GitHub starts scheduled runs late and drops many of them, so the crons don't time the
+QQQ checks. The first momentum or orb run of the morning starts the `session` job, which stays on until
+3:00 PM ET and checks at every :00 and :30 by its own clock. Later crons do nothing unless it died, in
+which case they restart it and catch up. On early-close days it closes out 35 minutes before the close.
+It uses ~340 Actions minutes a day: free while the repo is public, far over the 2,000 a month of a private
+one. If the repo is private, the bot goes back to one check per cron run.
+
+Everything else runs one at a time (concurrency group). Holidays are skipped via Alpaca's calendar; on early-close
+days the old morning run flattens 10 minutes before the close.
 
 ## Run locally
 ```

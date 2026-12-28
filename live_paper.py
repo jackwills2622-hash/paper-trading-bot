@@ -4,6 +4,7 @@
     python live_paper.py --dry-run    # replay the latest session, print what it would do, no orders
     python live_paper.py --morning    # sweep+FVG strategy: trade the 10:00-11:00 window, then exit
     python live_paper.py --momentum   # momentum strategy: one 30-minute check (run every 30 min)
+    python live_paper.py --momentum-session  # momentum strategy: stay on all day, check at every :00/:30
     python live_paper.py --orb        # opening range breakout: one entry at ~9:36 (config.ORB_ENABLED)
     python live_paper.py --flatten    # cancel all orders + close all positions (3:20-4:00 PM ET only)
     python live_paper.py --report     # same as `python report.py`
@@ -14,12 +15,14 @@ it lands at the wrong Eastern hour (the EST/EDT twin cron).
 from __future__ import annotations
 
 import argparse
+import os
+import subprocess
 import sys
 import time as _time
 from datetime import datetime, timedelta
 
 import config
-from broker import (ET, flatten_allowed, log_event, now_et, paper_client, read_log,
+from broker import (ET, NotPaperError, flatten_allowed, log_event, now_et, paper_client, read_log,
                     scheduled_run_ok, session_info)
 from strategy import Setup, Sweep, SymbolDay, compute_levels, day_context, hhmm
 
@@ -357,6 +360,80 @@ def _momentum_leg(client, M, sym, lev, bars, today, prev_day, now, replay, dry, 
                   f"{getattr(o.status, 'value', o.status)}, avg {o.filled_avg_price}")
 
 
+# ------------------------------------------------------------------ momentum, all-day session
+
+def session_slots(day, close_t) -> list[datetime]:
+    """Every check time for `day`. On early-close days the last slot is the close-out run_momentum does."""
+    import momentum as M
+    slots = [datetime.combine(day, t, ET) for t in M.check_times()]
+    if close_t and close_t < hhmm("16:00"):
+        close_out = datetime.combine(day, close_t, ET) - timedelta(minutes=35)
+        slots = [t for t in slots if t < close_out] + [close_out]
+    return slots
+
+
+def _slot_done(slot: datetime) -> bool:
+    """Has a momentum check already run at or after this slot today?"""
+    since = slot.strftime("%Y-%m-%d %H:%M:%S")
+    return any(r["mode"] == "momentum" and r["event"] in ("check", "early_close")
+               and r["date"] == slot.date().isoformat() and r["timestamp_et"] >= since for r in read_log())
+
+
+def _save_results():
+    """On GitHub, push the log after every check, so a run that dies later loses nothing."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        subprocess.run(["bash", ".github/save_results.sh", "momentum"], check=False)
+
+
+def _session_check(attempts: int = 3) -> bool:
+    """One check. A network or API error is retried and never ends the session."""
+    for n in range(1, attempts + 1):
+        try:
+            run_momentum()
+            return True
+        except NotPaperError:
+            raise
+        except (Exception, SystemExit) as e:
+            log_event("momentum", "", "run_error", f"try {n} of {attempts}: {type(e).__name__}: {e}")
+            if n < attempts:
+                _time.sleep(45)
+    return False
+
+
+def run_momentum_session():
+    """Stay running and check at every :00 and :30, instead of relying on GitHub to start each check.
+
+    Can start at any time: it catches up a slot that nobody checked, then carries on from there.
+    """
+    mode = "momentum"
+    if config.STRATEGY != "momentum" or not config.PAPER_TRADING_ENABLED:
+        run_momentum()                        # logs why it skips
+        return
+    client = paper_client()
+    now = now_et()
+    is_open, _, close_t = session_info(client, now.date())
+    if not is_open:
+        log_event(mode, "", "skip", "market closed today")
+        return
+    slots = session_slots(now.date(), close_t)
+    past, todo = [t for t in slots if t <= now], [t for t in slots if t > now]
+    # Catch up a missed slot, unless the next one is only minutes away.
+    if past and not _slot_done(past[-1]) and (not todo or todo[0] - now > timedelta(minutes=5)):
+        todo.insert(0, past[-1])
+    if not todo:
+        log_event(mode, "", "session_end", "no checks left today")
+        return
+    log_event(mode, "", "session_start", f"{len(todo)} checks to do, {todo[0]:%H:%M} to {todo[-1]:%H:%M}")
+    missed = 0
+    for slot in todo:
+        _sleep_until(slot + timedelta(seconds=10))        # give the last one-minute bar time to arrive
+        missed += not _session_check()
+        _save_results()
+    log_event(mode, "", "session_end", f"{len(todo) - missed} of {len(todo)} checks done")
+    if missed:
+        sys.exit(f"{missed} momentum checks failed.")
+
+
 # ------------------------------------------------------------------ opening range breakout
 
 def run_orb(dry: bool = False):
@@ -460,6 +537,7 @@ def main(argv=None):
     g.add_argument("--morning", action="store_true")
     g.add_argument("--momentum", action="store_true")
     g.add_argument("--momentum-dry", action="store_true", help="one momentum check, no orders")
+    g.add_argument("--momentum-session", action="store_true", help="stay on all day and do every check")
     g.add_argument("--orb", action="store_true")
     g.add_argument("--orb-dry", action="store_true", help="opening range check, no orders")
     g.add_argument("--flatten", action="store_true")
@@ -468,8 +546,8 @@ def main(argv=None):
                     help="started by a schedule: skip if this is the wrong-hour twin run")
     args = ap.parse_args(argv)
 
-    mode = next(m for m in ("check", "dry_run", "morning", "momentum", "momentum_dry", "orb", "orb_dry",
-                                 "flatten", "report")
+    mode = next(m for m in ("check", "dry_run", "morning", "momentum", "momentum_dry", "momentum_session",
+                                 "orb", "orb_dry", "flatten", "report")
                 if getattr(args, m))
     if args.scheduled and not scheduled_run_ok(mode, now_et()):
         log_event(mode, "", "skip_wrong_hour", f"scheduled run landed at {now_et():%H:%M} ET")
@@ -484,6 +562,8 @@ def main(argv=None):
         run_momentum()
     elif mode == "momentum_dry":
         run_momentum(dry=True)
+    elif mode == "momentum_session":
+        run_momentum_session()
     elif mode == "orb":
         run_orb()
     elif mode == "orb_dry":

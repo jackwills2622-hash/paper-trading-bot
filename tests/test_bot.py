@@ -511,6 +511,99 @@ def test_live_momentum_skips_outside_hours_and_when_off(monkeypatch, tmp_path):
     assert open(tmp_path / "live_log.csv").read().count("skip") == 3
 
 
+def _wire_session(monkeypatch, tmp_path, start, close=M.time(16, 0)):
+    """run_momentum_session on a fake clock; returns (live_paper, clock, check times)."""
+    import live_paper as lp
+    clock, ran = {"now": start}, []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setattr(config, "STRATEGY", "momentum")
+    monkeypatch.setattr(config, "PAPER_TRADING_ENABLED", True)
+    for mod in (lp, broker):
+        monkeypatch.setattr(mod, "now_et", lambda: clock["now"])
+    monkeypatch.setattr(lp, "paper_client", lambda: None)
+    monkeypatch.setattr(lp, "session_info", lambda c, d: (True, D0, close))
+
+    def sleep_until(t):
+        clock["now"] = max(clock["now"], t)
+
+    def check():
+        ran.append(clock["now"].strftime("%H:%M"))
+        broker.log_event("momentum", "QQQ", "check")
+    monkeypatch.setattr(lp, "_sleep_until", sleep_until)
+    monkeypatch.setattr(lp._time, "sleep", lambda s: clock.update(now=clock["now"] + timedelta(seconds=s)))
+    monkeypatch.setattr(lp, "run_momentum", check)
+    return lp, clock, ran
+
+
+ALL_SLOTS = ["10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:00", "13:30", "14:00", "14:30", "15:00"]
+
+
+def test_session_makes_every_check_on_time(monkeypatch, tmp_path):
+    lp, clock, ran = _wire_session(monkeypatch, tmp_path, datetime(2026, 3, 10, 9, 18, tzinfo=ET))
+    lp.run_momentum_session()
+    assert ran == ALL_SLOTS
+    lp.run_momentum_session()                       # a second starter finds nothing left to do
+    assert ran == ALL_SLOTS
+
+
+def test_session_restart_catches_up_only_a_missed_slot(monkeypatch, tmp_path):
+    lp, clock, ran = _wire_session(monkeypatch, tmp_path, datetime(2026, 3, 10, 12, 41, tzinfo=ET))
+    lp.run_momentum_session()                       # 12:30 was missed: check now, then carry on
+    assert ran == ["12:41"] + ALL_SLOTS[6:]
+    ran.clear()
+    os.remove(tmp_path / "live_log.csv")
+    clock["now"] = datetime(2026, 3, 10, 12, 31, tzinfo=ET)
+    broker.log_event("momentum", "QQQ", "check")    # 12:30 was done: wait for 13:00
+    clock["now"] = datetime(2026, 3, 10, 12, 41, tzinfo=ET)
+    lp.run_momentum_session()
+    assert ran == ALL_SLOTS[6:]
+
+
+def test_session_early_close_ends_with_close_out(monkeypatch, tmp_path):
+    lp, clock, ran = _wire_session(monkeypatch, tmp_path, datetime(2026, 3, 10, 9, 45, tzinfo=ET), M.time(13, 0))
+    lp.run_momentum_session()
+    assert ran == ["10:00", "10:30", "11:00", "11:30", "12:00", "12:25"]
+
+
+def test_session_survives_errors_but_not_a_live_account(monkeypatch, tmp_path):
+    lp, clock, ran = _wire_session(monkeypatch, tmp_path, datetime(2026, 3, 10, 14, 10, tzinfo=ET))
+    broker.log_event("momentum", "QQQ", "check")
+    good, calls = lp.run_momentum, []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionError("network")
+        good()
+    monkeypatch.setattr(lp, "run_momentum", flaky)
+    lp.run_momentum_session()
+    assert ran == ["14:30", "15:00"]                # the 14:30 retry worked, 15:00 still ran
+
+    def always_down():
+        raise ConnectionError("network")
+    os.remove(tmp_path / "live_log.csv")
+    clock["now"] = datetime(2026, 3, 10, 14, 58, tzinfo=ET)
+    monkeypatch.setattr(lp, "run_momentum", always_down)
+    with pytest.raises(SystemExit, match="1 momentum checks failed"):
+        lp.run_momentum_session()
+
+    def live_account():
+        raise broker.NotPaperError("not paper")
+    clock["now"] = datetime(2026, 3, 10, 14, 58, tzinfo=ET)
+    monkeypatch.setattr(lp, "run_momentum", live_account)
+    with pytest.raises(broker.NotPaperError):
+        lp.run_momentum_session()
+
+
+def test_session_start_window_fits_the_job_limit():
+    start, end = config.SCHEDULE_WINDOWS["momentum_session"]
+    src = open(os.path.join(ROOT, ".github", "workflows", "bot.yml")).read()
+    limit = int(re.search(r"\n  session:\n.*?timeout-minutes:\s*(\d+)", src, re.S).group(1))
+    last = M.check_times()[-1]
+    assert limit < 360 and last.hour * 60 + last.minute + 5 - (int(start[:2]) * 60 + int(start[3:])) < limit
+
+
 def test_morning_run_skips_when_momentum(monkeypatch, tmp_path):
     import live_paper
     monkeypatch.chdir(tmp_path)
