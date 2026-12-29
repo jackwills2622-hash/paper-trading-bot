@@ -4,3 +4,4 @@ date,start_balance,end_balance,day_pnl,total_pnl,trades,wins,losses,setups_seen,
 2026-12-23,101038.39,102165.39,1127.00,2165.39,1,1,0,0,no sweeps or setups
 2026-12-24,102164.31,102164.31,0.00,2164.31,0,0,0,0,no sweeps or setups
 2026-12-28,102164.31,103100.68,936.37,3100.68,1,1,0,0,no sweeps or setups
+2026-12-29,103099.60,102739.65,-359.95,2739.65,1,0,1,0,no sweeps or setups
