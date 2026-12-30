@@ -140,6 +140,7 @@ BACKTEST_DAYS = 90           # calendar days back from today
 SCHEDULE_WINDOWS = {
     "morning": ("09:25", "10:30"),
     "momentum": ("09:58", "15:20"),
+    "momentum_session": ("09:15", "15:20"),   # started early, it waits for the 10:00 check
     "orb": ("09:20", "09:50"),
     "flatten": ("15:20", "16:00"),
     "report": ("16:45", "18:05"),

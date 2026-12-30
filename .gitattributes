@@ -1,0 +1,2 @@
+# Two jobs can append to the log at the same time: keep both sets of lines instead of a conflict.
+live_log.csv merge=union
