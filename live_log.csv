@@ -133,3 +133,6 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-30 11:40:44,2026-12-30,momentum,QQQ,check,11:39 price 671.53 band 669.34-681.73 vwap 674.39 position +0 (0 sh): flat; inside bands 669.34-681.73
 2026-12-30 12:38:13,2026-12-30,momentum,QQQ,check,12:37 price 671.31 band 669.18-681.88 vwap 673.65 position +0 (0 sh): flat; inside bands 669.18-681.88
 2026-12-30 13:41:29,2026-12-30,momentum,QQQ,check,13:40 price 669.20 band 668.79-682.28 vwap 672.54 position +0 (0 sh): flat; inside bands 668.79-682.28
+2026-12-30 14:21:15,2026-12-30,momentum,,session_start,"3 checks to do, 14:00 to 15:00"
+2026-12-30 14:21:15,2026-12-30,momentum,QQQ,check,14:20 price 667.12 band 669.19-681.88 vwap 672.14 position +0 (0 sh): flat; short: 667.12 < lower 669.19
+2026-12-30 14:21:16,2026-12-30,momentum,QQQ,opened,"short 155 sh, status filled, avg 666.99"
