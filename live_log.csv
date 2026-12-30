@@ -124,3 +124,5 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-29 15:25:20,2026-12-29,flatten,,flat,"positions left 0, open orders 0"
 2026-12-29 15:37:48,2026-12-29,momentum,,skip_wrong_hour,scheduled run landed at 15:37 ET
 2026-12-29 16:02:07,2026-12-29,flatten,,skip_wrong_hour,scheduled run landed at 16:02 ET
+2026-12-30 09:35:15,2026-12-30,orb,SMH,check,"5-min range 444.21-447.69, open 446.99 close 444.21, price 444.21: short 115 sh stop 447.69 target 409.41"
+2026-12-30 09:35:15,2026-12-30,orb,SMH,opened,"short 115 sh bracket, status pending_new"
