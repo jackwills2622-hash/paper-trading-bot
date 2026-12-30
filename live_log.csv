@@ -138,3 +138,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-30 14:21:16,2026-12-30,momentum,QQQ,opened,"short 155 sh, status filled, avg 666.99"
 2026-12-30 14:30:10,2026-12-30,momentum,QQQ,check,14:29 price 666.09 band 668.99-682.08 vwap 671.86 position -1 (155 sh): hold short: 666.09 <= stop 668.99
 2026-12-30 15:00:10,2026-12-30,momentum,QQQ,check,14:59 price 667.58 band 668.41-682.66 vwap 671.28 position -1 (155 sh): hold short: 667.58 <= stop 668.41
+2026-12-30 15:00:14,2026-12-30,momentum,,session_end,3 of 3 checks done
