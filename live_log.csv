@@ -165,3 +165,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-31 14:30:10,2026-12-31,momentum,QQQ,check,14:29 price 659.97 band 661.99-675.83 vwap 661.80 position -1 (155 sh): hold short: 659.97 <= stop 661.80
 2026-12-31 15:00:10,2026-12-31,momentum,QQQ,check,14:59 price 661.23 band 661.73-676.10 vwap 661.67 position -1 (155 sh): hold short: 661.23 <= stop 661.67
 2026-12-31 15:00:12,2026-12-31,momentum,,session_end,11 of 11 checks done
+2026-12-31 15:04:18,2026-12-31,flatten,,skip_wrong_hour,scheduled run landed at 15:04 ET
