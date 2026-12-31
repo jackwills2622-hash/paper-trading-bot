@@ -155,4 +155,3 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-31 10:15:00,2026-12-31,orb,,skip_wrong_hour,scheduled run landed at 10:15 ET
 2026-12-31 10:30:11,2026-12-31,momentum,QQQ,check,10:28 price 664.42 band 664.99-672.82 vwap 665.88 position +0 (0 sh): flat; short: 664.42 < lower 664.99
 2026-12-31 10:30:22,2026-12-31,momentum,QQQ,opened,"short 155 sh, status filled, avg 664.093548"
-2026-12-31 10:31:15,2026-12-31,check,,ok,"equity=103429.92; SMH daily swing 3.73%, breakout size 0.13x"
