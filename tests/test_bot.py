@@ -14,6 +14,7 @@ sys.path.insert(0, ROOT)
 import backtest  # noqa: E402
 import broker  # noqa: E402
 import config  # noqa: E402
+import orb  # noqa: E402
 import report  # noqa: E402
 from strategy import (Bar, Setup, Sweep, SymbolDay, compute_levels, detect_sweeps,  # noqa: E402
                       find_fvg, position_size)
@@ -707,6 +708,7 @@ def test_live_orb_switch_and_late_guard(monkeypatch, tmp_path):
     up = [bar(D1, hm, 100 + i * 0.1, 100.15 + i * 0.1, 99.9 + i * 0.1, 100.1 + i * 0.1)
           for i, hm in enumerate(minutes("09:30", 8))]
     monkeypatch.setattr(data, "fetch_bars", lambda syms, a, b: {"SMH": up})
+    monkeypatch.setattr(data, "fetch_daily_closes", lambda sym, before, n: [100, 102] * 8)
     monkeypatch.setattr(live_paper, "now_et", lambda: datetime(2026, 3, 10, 9, 38, tzinfo=ET))
     monkeypatch.setattr(config, "ORB_ENABLED", False)
     live_paper.run_orb()
@@ -714,6 +716,16 @@ def test_live_orb_switch_and_late_guard(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "ORB_ENABLED", True)
     live_paper.run_orb()
     assert len(client.orders) == 1 and client.orders[0][0] == "buy" and client.orders[0][3] == "SMH"
+    sized = client.orders[0][1]                                    # ~2% daily swing: about half of 0.5x
+    client.orders.clear()
+
+    def broken(*a):
+        raise RuntimeError("no daily bars")
+    monkeypatch.setattr(data, "fetch_daily_closes", broken)
+    live_paper.run_orb()                                           # still trades, at half size
+    assert len(client.orders) == 1
+    full = client.orders[0][1] * 2
+    assert 0.45 * full < sized < 0.55 * full
     monkeypatch.setattr(live_paper, "now_et", lambda: datetime(2026, 3, 10, 9, 58, tzinfo=ET))
     client2 = MultiMomClient()
     monkeypatch.setattr(live_paper, "paper_client", lambda: client2)
@@ -742,6 +754,7 @@ def test_live_orb_early_run_waits_for_the_range(monkeypatch, tmp_path):
     up = [bar(D1, hm, 100 + i * 0.1, 100.15 + i * 0.1, 99.9 + i * 0.1, 100.1 + i * 0.1)
           for i, hm in enumerate(minutes("09:30", 6))]
     monkeypatch.setattr(data, "fetch_bars", lambda syms, a, b: {"SMH": up})
+    monkeypatch.setattr(data, "fetch_daily_closes", lambda sym, before, n: [100, 102] * 8)
     live_paper.run_orb()
     assert slept and slept[0].strftime("%H:%M:%S") == "09:35:15"
     assert len(client.orders) == 1 and client.orders[0][3] == "SMH"
@@ -751,3 +764,12 @@ def test_live_orb_early_run_waits_for_the_range(monkeypatch, tmp_path):
     assert not slept and client.orders == []
     assert broker.scheduled_run_ok("orb", datetime(2026, 3, 10, 9, 25, tzinfo=ET))
     assert not broker.scheduled_run_ok("orb", datetime(2026, 3, 10, 8, 37, tzinfo=ET))
+
+
+def test_orb_size_follows_daily_swing():
+    calm, wild = [100 * 1.004 ** (i % 2) for i in range(15)], [100 * 1.03 ** (i % 2) for i in range(15)]
+    cfg = dict(config.ORB, LEVERAGE=0.5, DAILY_SWING_TARGET=0.01)
+    assert orb.leverage_for(orb.daily_swing(calm, 14), cfg) == 0.5           # never above LEVERAGE
+    assert orb.leverage_for(orb.daily_swing(wild, 14), cfg) == pytest.approx(0.5 * 0.01 / 0.0306, rel=0.03)
+    assert orb.daily_swing(calm[:10], 14) is None and orb.leverage_for(None, cfg) == 0.25
+    assert orb.leverage_for(0.03, dict(cfg, DAILY_SWING_TARGET=None)) == 0.5

@@ -48,6 +48,21 @@ def fetch_bars(symbols: list[str], start: datetime, end: datetime, client=None) 
     return out
 
 
+def fetch_daily_closes(symbol: str, before: date, days: int, client=None) -> list[float]:
+    """Split-adjusted closes of the last `days` sessions before `before`, oldest first."""
+    from alpaca.data.enums import Adjustment, DataFeed
+    from alpaca.data.requests import StockBarsRequest
+    from alpaca.data.timeframe import TimeFrame
+
+    client = client or data_client()
+    midnight = datetime.combine(before, datetime.min.time(), ET)
+    resp = client.get_stock_bars(StockBarsRequest(
+        symbol_or_symbols=symbol, timeframe=TimeFrame.Day, start=midnight - timedelta(days=days * 2 + 10),
+        end=midnight, feed=DataFeed(config.DATA_FEED), adjustment=Adjustment.SPLIT))
+    rows = sorted(resp.data.get(symbol, []), key=lambda r: r.timestamp)
+    return [float(r.close) for r in rows if r.timestamp.astimezone(ET).date() < before][-days:]
+
+
 def split_by_day(bars: list[Bar]) -> dict[date, list[Bar]]:
     days: dict[date, list[Bar]] = defaultdict(list)
     for b in bars:
