@@ -184,8 +184,9 @@ def momentum(S, delay=1, first=30, last=330, every=30, lev=None, stop="both", co
     return pnl + np.where(pos != 0, pos * (S["exit"] - e) * q - 2 * COST * q, 0)
 
 
-def orb(S, delay=1, rr=10.0, lev=None, filt=None, stop_atr=None, risk_pct=None, cap=1.0, trail=None):
+def orb(S, delay=1, rr=10.0, lev=None, filt=None, stop_atr=None, risk_pct=None, cap=1.0, trail=None, slip=0.0):
     """5-minute opening range breakout, same rules as orb.py. filt: bool per day.
+    slip: fraction of price lost on the entry and again on a stop fill.
     trail='vwap': every 30 min from 10:00, leave if price is on the wrong side of VWAP."""
     n = len(S["op"])
     O, H, Lo, C = S["O"], S["H"], S["L"], S["C"]
@@ -194,6 +195,7 @@ def orb(S, delay=1, rr=10.0, lev=None, filt=None, stop_atr=None, risk_pct=None, 
     hi, lo = np.nanmax(np.where(np.isnan(H[:, :5]), -1, H[:, :5]), 1), np.nanmin(np.where(np.isnan(Lo[:, :5]), 1e9, Lo[:, :5]), 1)
     em = 5 + delay
     e = np.where(np.isnan(O[:, em]), C[:, em - 1], O[:, em])
+    e = e * (1 + dirn * slip)
     stop = np.where(dirn > 0, lo, hi)
     if stop_atr:
         stop = e - dirn * stop_atr * S["atr"]
@@ -211,7 +213,7 @@ def orb(S, delay=1, rr=10.0, lev=None, filt=None, stop_atr=None, risk_pct=None, 
     tt = np.where(ht.any(1), ht.argmax(1), big)
     # a bar that opens beyond the stop fills at that open, not at the stop
     so = O[np.arange(n), np.minimum(em + np.minimum(ts, EXIT - em - 1), EXIT - 1)]
-    sfill = np.where(np.isnan(so), stop, np.where(dirn > 0, np.minimum(stop, so), np.maximum(stop, so)))
+    sfill = np.where(np.isnan(so), stop, np.where(dirn > 0, np.minimum(stop, so), np.maximum(stop, so))) * (1 - dirn * slip)
     x, t = S["exit"].copy(), np.full(n, big)
     if trail == "vwap":
         for ct in range(330, 29, -30):
@@ -321,16 +323,27 @@ def main(folder):
     st = [s for s in STOCKS if s in A]
     if st:
         print("\nBreakout on the busiest of 16 big 2016-era stocks (opening volume vs its 14-day normal)")
-        pn, rvs = [], []
-        for s in st:
-            S = A[s]; ix = align(S, Q); v = S["V"][:, :5].sum(1)
-            pn.append(put(orb(S, delay=0, stop_atr=.10), ix))
-            rvs.append(np.nan_to_num(put(v / pd.Series(v).rolling(14).mean().shift(1).values, ix)))
-        pn, rvs = np.array(pn), np.array(rvs)
-        rk = (-rvs).argsort(0).argsort(0)
+        def busiest(k, names=st, delay=0, slip=0.0, stop=.10):
+            pn, rvs = [], []
+            for s in names:
+                S = A[s]; ix = align(S, Q); v = S["V"][:, :5].sum(1)
+                pn.append(put(orb(S, delay=delay, stop_atr=stop, slip=slip), ix))
+                rvs.append(np.nan_to_num(put(v / pd.Series(v).rolling(14).mean().shift(1).values, ix)))
+            pn, rvs = np.array(pn), np.array(rvs)
+            rk = (-rvs).argsort(0).argsort(0)
+            return np.where((rk < k) & (rvs > 1), pn, 0).sum(0) / k
+
         for k in (1, 3, 5):
-            show(f"top {k}, equal split, 1x total", np.where((rk < k) & (rvs > 1), pn, 0).sum(0) / k, Q)
-        show("all 16, equal split, 1x total", pn.mean(0), Q)
+            show(f"top {k}, equal split, 1x total", busiest(k), Q)
+        show("top 3, 0.02% slippage", busiest(3, slip=.0002), Q)
+        show("top 3, 0.05% slippage", busiest(3, slip=.0005), Q)
+        show("top 3, entered 5 min late", busiest(3, delay=5), Q)
+        show("top 3, stop at 5% of daily range", busiest(3, stop=.05), Q)
+        show("top 3, stop at 20% of daily range", busiest(3, stop=.20), Q)
+        rest = [s for s in st if s not in ("NVDA", "TSLA", "AMD")]
+        show("top 3 without NVDA, TSLA, AMD", busiest(3, rest), Q)
+        show("top 3, 0.05% slip, without those three", busiest(3, rest, slip=.0005), Q)
+        show("for comparison: SMH, 0.05% slippage", o(slip=.0005), M)
 
     print("\nWhole account: QQQ momentum 1x + SMH breakout 0.5x")
     ixm = align(M, Q); os_ = put(ob, ixm)
@@ -343,6 +356,8 @@ def main(folder):
     swing = put(o(lev=np.minimum(1, .01 / M["vol"])), ixm)
     show("QQQ 1x + SMH 0.5x sized to daily swing", b + .5 * swing, Q, acct)
     show("same, SMH up to 1x", b + swing, Q, acct)
+    if st:
+        show("QQQ 1x + top-3 stocks 0.5x, 0.05% slip", b + .5 * busiest(3, slip=.0005), Q, acct)
     k = Q["year"] >= 2016
     print(f"daily correlation of the two: {np.corrcoef(b[k], os_[k])[0, 1]:.2f}")
 
