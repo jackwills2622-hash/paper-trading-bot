@@ -5,7 +5,7 @@ git config user.name  "trading-bot"
 git config user.email "trading-bot@users.noreply.github.com"
 for f in live_log.csv daily_results.csv trades.csv backtest_results.txt backtest_trades.csv \
          data/bars_1min.csv.gz data/bars_long.csv.gz data/bars_research.csv.gz \
-         weekly_review.md auto_profile.json auto_momentum.json; do
+         weekly_review.md research/history_results.txt auto_profile.json auto_momentum.json; do
   [ -f "$f" ] && git add "$f"
 done
 if git diff --cached --quiet; then echo "nothing to save"; exit 0; fi
