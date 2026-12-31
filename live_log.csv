@@ -169,3 +169,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-31 15:24:25,2026-12-31,flatten,QQQ,closing,qty -155 unrealized 215.99994
 2026-12-31 15:24:25,2026-12-31,flatten,SMH,closing,qty -118 unrealized 348.1
 2026-12-31 15:24:30,2026-12-31,flatten,,flat,"positions left 0, open orders 0"
+2026-12-31 15:38:22,2026-12-31,momentum_session,,skip_wrong_hour,scheduled run landed at 15:38 ET
