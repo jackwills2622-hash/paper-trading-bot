@@ -14,7 +14,6 @@ sys.path.insert(0, ROOT)
 import backtest  # noqa: E402
 import broker  # noqa: E402
 import config  # noqa: E402
-import orb  # noqa: E402
 import report  # noqa: E402
 from strategy import (Bar, Setup, Sweep, SymbolDay, compute_levels, detect_sweeps,  # noqa: E402
                       find_fvg, position_size)
@@ -769,7 +768,7 @@ def test_live_orb_early_run_waits_for_the_range(monkeypatch, tmp_path):
 def test_orb_size_follows_daily_swing():
     calm, wild = [100 * 1.004 ** (i % 2) for i in range(15)], [100 * 1.03 ** (i % 2) for i in range(15)]
     cfg = dict(config.ORB, LEVERAGE=0.5, DAILY_SWING_TARGET=0.01)
-    assert orb.leverage_for(orb.daily_swing(calm, 14), cfg) == 0.5           # never above LEVERAGE
-    assert orb.leverage_for(orb.daily_swing(wild, 14), cfg) == pytest.approx(0.5 * 0.01 / 0.0306, rel=0.03)
-    assert orb.daily_swing(calm[:10], 14) is None and orb.leverage_for(None, cfg) == 0.25
-    assert orb.leverage_for(0.03, dict(cfg, DAILY_SWING_TARGET=None)) == 0.5
+    assert ORB.leverage_for(ORB.daily_swing(calm, 14), cfg) == 0.5           # never above LEVERAGE
+    assert ORB.leverage_for(ORB.daily_swing(wild, 14), cfg) == pytest.approx(0.5 * 0.01 / 0.0306, rel=0.03)
+    assert ORB.daily_swing(calm[:10], 14) is None and ORB.leverage_for(None, cfg) == 0.25
+    assert ORB.leverage_for(0.03, dict(cfg, DAILY_SWING_TARGET=None)) == 0.5
