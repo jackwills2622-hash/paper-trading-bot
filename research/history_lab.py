@@ -340,6 +340,9 @@ def main(folder):
     show("QQQ in three thirds + SMH 0.5x", three + .5 * os_, Q, acct)
     show("QQQ only", b, Q, acct)
     show("QQQ 1x + SMH 0.25x", b + .25 * os_, Q, acct)
+    swing = put(o(lev=np.minimum(1, .01 / M["vol"])), ixm)
+    show("QQQ 1x + SMH 0.5x sized to daily swing", b + .5 * swing, Q, acct)
+    show("same, SMH up to 1x", b + swing, Q, acct)
     k = Q["year"] >= 2016
     print(f"daily correlation of the two: {np.corrcoef(b[k], os_[k])[0, 1]:.2f}")
 
