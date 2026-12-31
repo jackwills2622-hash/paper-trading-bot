@@ -45,7 +45,14 @@ def run_check():
         last = f"last bar {b[-1].t:%Y-%m-%d %H:%M} close {b[-1].c}" if b else "NO BARS"
         print(f"IEX data {s}: {len(b)} bars in last 5 days, {last}")
     ok = all(bars.get(s) for s in config.SYMBOLS)
-    log_event("check", "", "ok" if ok else "no_data", f"equity={acct.equity}")
+    import orb as O
+    from data import fetch_daily_closes
+    n = config.ORB["SWING_DAYS"]
+    swing = O.daily_swing(fetch_daily_closes(config.ORB["SYMBOL"], now_et().date(), n + 1), n)
+    size = (f"{config.ORB['SYMBOL']} daily swing {swing:.2%}" if swing else "swing unknown") + \
+        f", breakout size {O.leverage_for(swing):.2f}x"
+    print(size)
+    log_event("check", "", "ok" if ok else "no_data", f"equity={acct.equity}; {size}")
     if not ok:
         sys.exit("Data check failed: no IEX bars returned.")
     print("CHECK PASSED")
