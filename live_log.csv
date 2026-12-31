@@ -150,3 +150,5 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-31 09:35:15,2026-12-31,orb,SMH,check,"5-min range 434.50-437.39, open 434.80 close 434.50, price 434.50: short 118 sh stop 437.39 target 405.6"
 2026-12-31 09:35:15,2026-12-31,orb,SMH,opened,"short 118 sh bracket, status pending_new"
 2026-12-31 09:39:30,2026-12-31,orb,SMH,skip,already traded today
+2026-12-31 09:21:11,2026-12-31,momentum,,session_start,"11 checks to do, 10:00 to 15:00"
+2026-12-31 10:00:11,2026-12-31,momentum,QQQ,check,09:59 price 667.48 band 664.67-673.15 vwap 666.01 position +0 (0 sh): flat; inside bands 664.67-673.15
