@@ -172,3 +172,4 @@ timestamp_et,date,mode,symbol,event,details
 2026-12-31 15:38:22,2026-12-31,momentum_session,,skip_wrong_hour,scheduled run landed at 15:38 ET
 2026-12-31 15:58:28,2026-12-31,flatten,,flat,"positions left 0, open orders 0"
 2027-01-01 08:54:49,2027-01-01,momentum_session,,skip_wrong_hour,scheduled run landed at 08:54 ET
+2027-01-01 09:17:32,2027-01-01,orb,,skip_wrong_hour,scheduled run landed at 09:17 ET
