@@ -142,3 +142,30 @@ and `config.MOMENTUM_SECOND_ENABLED` (SPY momentum inside the 30-minute runs). T
 also needs its two crons ('36 13 * * 1-5' EDT, '36 14 * * 1-5' EST, mode orb, window 09:35-09:50).
 
 **2026-12-20: James picked SMH ORB at 0.5x; ORB_ENABLED = True and its crons are on (first trade Mon Dec 21).**
+
+# Round 5 (2026-12-31): five unseen years, and about 40 new tests
+
+Script `research/history_lab.py`, full table in `research/history_results.txt` (workflow modes `history-lab`,
+`history-lab-stocks`). Data: Alpaca's full-market (SIP) 1-minute bars from 2016, fetched inside Actions and never
+committed. 2016-2020 had never been used by any earlier round. The fast code matches the older lab on QQQ.
+
+| at 1x: Sharpe, return a year, max DD | 2016-20 (unseen) | 2021-23 | 2024-26 |
+|---|---|---|---|
+| QQQ momentum, live rules | 1.01, 7.0%, 5.1% | 1.60, 13.2%, 4.3% | 1.35, 10.6%, 6.6% |
+| SMH breakout, live rules | 0.27, 3.0%, 19.2% | 0.81, 12.7%, 19.5% | 0.47, 7.9%, 19.0% |
+| account: QQQ 1x + SMH 0.5x | 0.84, 8.5%, 12.4% | 1.51, 19.5%, 8.1% | 1.12, 14.5%, 9.0% |
+| account: QQQ 1x + SMH 0.5x sized to daily swing | 0.98, 8.6%, 6.4% | 1.71, 17.3%, 5.5% | 1.37, 13.2%, 7.2% |
+
+- **QQQ momentum holds up.** Positive every year 2016-2026, though 2018 is 59% of the 2016-20 profit.
+- **Round 4 overstated SMH.** IEX was missing many SMH days, and round 4 assumed stops fill exactly at the stop price.
+- **SMH has almost no room for slippage.** 0.05% lost on each entry and stop fill turns every period negative.
+  Watch live fills against the logged check price before ever raising its size.
+- **QQQ ideas that did not beat the live rules:** shifted check times, splitting into tranches, SPY confirmation,
+  VWAP-only exits, scaling in, cutting off afternoon entries. Shifting checks 15 min was worse in all three periods,
+  so some of the :00/:30 result may be luck.
+- **SMH ideas:** gap, volume, candle-body and QQQ-agreement filters, ATR stops, VWAP exit: none convincing.
+- **Breakout on the 3 busiest of 16 big stocks** looked best at first (Sharpe 1.10 / 1.40 / 0.82), then failed the
+  stress test: 0.02% slippage or a 5-minute-late entry removes the edge. Rejected.
+- **Sizing SMH to its daily swing** (0.5x times 1% / 14-day swing, never above 0.5x) helped the account in all three
+  periods (t = 2.1). That is the best of about 40 tests, so treat it as risk reduction, not proof of extra return.
+- Dec 30 replay: with on-time checks QQQ shorts at 14:00 near $668 and loses about $100, against the live -$251.

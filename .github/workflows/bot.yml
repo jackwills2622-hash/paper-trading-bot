@@ -22,7 +22,7 @@ on:
       mode:
         description: What to run
         type: choice
-        options: [check, momentum, momentum-dry, orb, orb-dry, morning, flatten, report, backtest, dry-run, fetch-data, fetch-long, fetch-research, review]
+        options: [check, momentum, momentum-dry, orb, orb-dry, morning, flatten, report, backtest, dry-run, fetch-data, fetch-long, fetch-research, history-lab, history-lab-stocks, review]
         default: check
       scheduled:
         description: Treat as a scheduled run (skip if wrong hour). Used by the backup tasks.
@@ -95,7 +95,8 @@ jobs:
     timeout-minutes: 300
     # Only one of these at a time; a second one waits instead of overlapping.
     concurrency:
-      group: trading-bot
+      # Research never makes the entry, close-out or report wait.
+      group: ${{ startsWith(needs.plan.outputs.mode, 'history-lab') && 'trading-bot-research' || 'trading-bot' }}
       cancel-in-progress: false
     env:
       ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
@@ -112,6 +113,14 @@ jobs:
 
       - run: pip install -r requirements.txt pytest
 
+      # Full-market bars are kept in the Actions cache, never committed (this repo is public).
+      - if: startsWith(needs.plan.outputs.mode, 'history-lab')
+        uses: actions/cache@v4
+        with:
+          path: /tmp/history
+          key: history-${{ needs.plan.outputs.mode }}-${{ github.run_id }}
+          restore-keys: history-
+
       - name: Run
         run: |
           case "${{ needs.plan.outputs.mode }}" in
@@ -121,6 +130,12 @@ jobs:
             fetch-data) python data.py --save 400 ;;
             fetch-long) python data.py --save 2250 --out data/bars_long.csv.gz ;;
             fetch-research) python data.py --save 2250 --symbols IWM,DIA,GLD,TLT,SMH,XLE --out data/bars_research.csv.gz ;;
+            history-lab*)
+              pip install -q numpy pandas
+              which=core; [ "${{ needs.plan.outputs.mode }}" = "history-lab-stocks" ] && which=stocks
+              python research/history_lab.py --fetch /tmp/history --which $which
+              python -W ignore research/history_lab.py --run /tmp/history > research/history_results.txt
+              cat research/history_results.txt ;;
             review) pip install -q numpy pandas && python data.py --save 400 && python weekly_review.py && pytest -q ;;
             *)        python live_paper.py --${{ needs.plan.outputs.mode }} ${{ needs.plan.outputs.sched }} ;;
           esac

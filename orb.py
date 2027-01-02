@@ -10,6 +10,7 @@ Research round 4 (STRATEGY_NOTES.md, research/second_strategy_lab.py) picked SMH
 from __future__ import annotations
 
 import math
+import statistics
 from dataclasses import dataclass
 
 import config
@@ -33,7 +34,27 @@ def orb_direction(first5) -> tuple[int, float, float]:
     return (1 if c > o else -1 if c < o else 0), hi, lo
 
 
-def orb_plan(first5, price: float, equity: float, cfg: dict | None = None) -> OrbPlan | None:
+def daily_swing(closes: list[float], days: int) -> float | None:
+    """Standard deviation of the last `days` close-to-close returns (closes: oldest first, today excluded)."""
+    c = closes[-(days + 1):]
+    if len(c) < days + 1:
+        return None
+    return statistics.stdev(b / a - 1 for a, b in zip(c, c[1:]))
+
+
+def leverage_for(swing: float | None, cfg: dict | None = None) -> float:
+    """LEVERAGE, scaled down when the recent daily swing is above target. Unknown swing: half size."""
+    cfg = cfg or config.ORB
+    target = cfg.get("DAILY_SWING_TARGET")
+    if not target:
+        return cfg["LEVERAGE"]
+    if not swing:
+        return cfg["LEVERAGE"] / 2
+    return cfg["LEVERAGE"] * min(1.0, target / swing)
+
+
+def orb_plan(first5, price: float, equity: float, cfg: dict | None = None,
+             leverage: float | None = None) -> OrbPlan | None:
     cfg = cfg or config.ORB
     d, hi, lo = orb_direction(first5)
     if d == 0 or price <= 0:
@@ -42,7 +63,7 @@ def orb_plan(first5, price: float, equity: float, cfg: dict | None = None) -> Or
     risk = (price - stop) * d
     if risk <= 0.01:                 # price already beyond the stop: the breakout failed
         return None
-    qty = int(math.floor(equity * cfg["LEVERAGE"] / price))
+    qty = int(math.floor(equity * (cfg["LEVERAGE"] if leverage is None else leverage) / price))
     if qty < 1:
         return None
     return OrbPlan("long" if d > 0 else "short", qty, round(price, 2), round(stop, 2),

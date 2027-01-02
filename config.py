@@ -61,7 +61,11 @@ MOMENTUM_SECOND_ENABLED = False
 
 # Alternative second strategy: 5-minute opening range breakout on SMH (orb.py), one entry run at
 # ~9:36 AM ET with a bracket order; the 3:25 PM flatten closes whatever is left. James switched it on 2026-12-20.
+# Size: LEVERAGE x min(1, DAILY_SWING_TARGET / SMH's recent daily swing), so it trades smaller when SMH is
+# wild (research round 5: about the same return with a smaller worst drawdown in all three periods tested).
 ORB = dict(SYMBOL="SMH", LEVERAGE=0.5, REWARD_RISK=10.0,
+           DAILY_SWING_TARGET=0.01,  # None = always the full LEVERAGE
+           SWING_DAYS=14,
            EARLIEST_START="09:20",   # a run that starts earlier skips; 09:20-09:35 waits until 09:35
            LATEST_ENTRY="09:50")     # a run that starts later skips (late entries lose the edge)
 ORB_ENABLED = True

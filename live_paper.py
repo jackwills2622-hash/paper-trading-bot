@@ -45,7 +45,14 @@ def run_check():
         last = f"last bar {b[-1].t:%Y-%m-%d %H:%M} close {b[-1].c}" if b else "NO BARS"
         print(f"IEX data {s}: {len(b)} bars in last 5 days, {last}")
     ok = all(bars.get(s) for s in config.SYMBOLS)
-    log_event("check", "", "ok" if ok else "no_data", f"equity={acct.equity}")
+    import orb as O
+    from data import fetch_daily_closes
+    n = config.ORB["SWING_DAYS"]
+    swing = O.daily_swing(fetch_daily_closes(config.ORB["SYMBOL"], now_et().date(), n + 1), n)
+    size = (f"{config.ORB['SYMBOL']} daily swing {swing:.2%}" if swing else "swing unknown") + \
+        f", breakout size {O.leverage_for(swing):.2f}x"
+    print(size)
+    log_event("check", "", "ok" if ok else "no_data", f"equity={acct.equity}; {size}")
     if not ok:
         sys.exit("Data check failed: no IEX bars returned.")
     print("CHECK PASSED")
@@ -438,7 +445,7 @@ def run_momentum_session():
 
 def run_orb(dry: bool = False):
     import orb as O
-    from data import fetch_bars, regular_session, split_by_day
+    from data import fetch_bars, fetch_daily_closes, regular_session, split_by_day
     mode, cfg = "orb", config.ORB
     sym = cfg["SYMBOL"]
     if not config.ORB_ENABLED and not dry:
@@ -478,10 +485,18 @@ def run_orb(dry: bool = False):
         return
     px = today_b[-1].c
     equity = float(client.get_account().equity)
-    plan = O.orb_plan(first5, px, equity)
+    swing = None
+    if cfg.get("DAILY_SWING_TARGET"):
+        try:
+            swing = O.daily_swing(fetch_daily_closes(sym, today, cfg["SWING_DAYS"] + 1), cfg["SWING_DAYS"])
+        except Exception as e:                       # sizing data must not cost the trade
+            log_event(mode, sym, "swing_error", str(e)[:150])
+    lev = O.leverage_for(swing, cfg)
+    plan = O.orb_plan(first5, px, equity, leverage=lev)
     d, hi, lo = O.orb_direction(first5)
     log_event(mode, sym, "check", f"5-min range {lo:.2f}-{hi:.2f}, open {first5[0].o:.2f} close {first5[-1].c:.2f}, "
-              f"price {px:.2f}: " + (f"{plan.side} {plan.qty} sh stop {plan.stop} target {plan.target}"
+              f"price {px:.2f}, size {lev:.2f}x (daily swing "
+              + (f"{swing:.1%}" if swing else "unknown") + "): " + (f"{plan.side} {plan.qty} sh stop {plan.stop} target {plan.target}"
                                      if plan else "no trade"))
     if not plan or dry:
         return
